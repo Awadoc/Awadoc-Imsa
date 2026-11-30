@@ -5,6 +5,7 @@
 // ActionResult. The booking's bearer token is kept in an httpOnly cookie and is never returned to the page.
 import { clearToken, ID_RE, imsa, invalid, limited, noToken, readToken, saveToken, UUID_RE } from "@/lib/imsa/server";
 import type { ActionResult, ImsaConfig, PaymentStatus, Receipt, Slot } from "@/lib/imsa/types";
+import { bookableSlots } from "@/lib/imsa/availability";
 
 const MINUTE = 60_000;
 const MAX_REPORT = 20 * 1024 * 1024; // 20 MiB, the API's limit for one report
@@ -55,7 +56,15 @@ export async function getConfig(): Promise<ActionResult<ImsaConfig>> {
 export async function getSlots(from: string, to: string): Promise<ActionResult<{ items: Slot[]; timeZone: string }>> {
   if (!ISO_Z_RE.test(from) || !ISO_Z_RE.test(to) || Date.parse(to) <= Date.parse(from) || Date.parse(to) - Date.parse(from) > 93 * 24 * 60 * MINUTE)
     return invalid("Those dates aren't valid.");
-  return imsa("GET", `/web/imsa/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+  // Read current rules for every lookup, including rescheduling, which may not
+  // have loaded the booking form's configuration store.
+  const [config, slots] = await Promise.all([
+    getConfig(),
+    imsa<{ items: Slot[]; timeZone: string }>("GET", `/web/imsa/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  ]);
+  if (!config.ok) return config;
+  if (!slots.ok) return slots;
+  return { ok: true, data: { ...slots.data, items: bookableSlots(slots.data.items, config.data) } };
 }
 
 // ---- Email verification ------------------------------------------------------------------------

@@ -18,9 +18,9 @@ import {
   watLabel,
   watParts,
   watToday,
-  weekdayOf,
 } from "@/lib/imsa/map";
 import type { ImsaConfig, Slot } from "@/lib/imsa/types";
+import { appointmentDayOff } from "@/lib/imsa/availability";
 import { useLoaderStore } from "@/store/useLoaderStore";
 import { proofIsFresh, useBookingStore, type Genotype } from "@/store/useBookingStore";
 import { chosen, Field, inputBase, Notice, SelectInput, Tick, TextInput } from "@/components/booking/fields";
@@ -716,9 +716,7 @@ function Toggle({ on, onChange, children }: { on: boolean; onChange: (v: boolean
 
 /** Whether a package preference can be made on a WAT day (inside the service's window, far enough ahead, not on an excluded weekday). */
 export function packageDayOff(iso: string, c: ImsaConfig) {
-  const earliest = addDays(watToday(), c.minLeadDays);
-  const from = c.startDate && c.startDate > earliest ? c.startDate : earliest;
-  return iso < from || (c.endDate !== "" && iso > c.endDate) || c.excludedWeekdays.includes(weekdayOf(iso));
+  return appointmentDayOff(iso, c);
 }
 
 export function StepService() {
