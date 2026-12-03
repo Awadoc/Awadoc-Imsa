@@ -1,54 +1,84 @@
-// The plan options on the pricing page, shared with the consultation page so "Talk to us first" carries the chosen plan over.
-// The counselling fee and the package price come from the booking service's config. The figures here are the options the config does not carry yet
-// (donor eggs, medication by age, the multi cycle discounts), in naira: replace them when the service sends them.
+// The plan the visitor builds on the pricing page, shared with the consultation page so "Talk to us first" carries it over. Every amount and option comes
+// from the booking service's config (see lib/imsa/landingPrices); nothing is priced here.
 
-export const EGG_DELTA = { own: 0, known: -50_000, unknown: 250_000 } as const;
-export const MEDICATION = { "18-24": 2_000_000, "25-30": 3_000_000, "31-35": 4_000_000 } as const;
-export const AGE_LABEL = { "18-24": "18 to 24", "25-30": "25 to 30", "31-35": "31 to 35" } as const;
-export const CYCLES = [
-  { n: 1, discount: 0, name: "One-cycle plan", label: "One", sub: "" },
-  { n: 2, discount: 0.1, name: "Two-cycle plan", label: "Two", sub: "Save 10%" },
-  { n: 3, discount: 0.15, name: "Three-cycle plan", label: "Three", sub: "Save 15%" },
-] as const;
-export const EGGS = [
-  { id: "own", title: "Own eggs", sub: "" },
-  { id: "known", title: "Donor eggs", sub: "Known recipient" },
-  { id: "unknown", title: "Donor eggs", sub: "Unknown recipient" },
-] as const;
-
-export type EggId = (typeof EGGS)[number]["id"];
-export type Age = keyof typeof MEDICATION;
+import type { LandingPrices, PackageBand, EggOption } from "@/lib/imsa/landingPrices";
 
 export interface PlanChoice {
-  cycle: number;
-  egg: EggId;
+  /** A cycle count that the service offers (1, 2 or 3). */
+  cycles: number;
+  /** An egg option id (own, known, unknown), or "" when the service has no egg choices. */
+  egg: string;
   med: boolean;
-  age: Age;
+  /** The id of the package (age band) chosen. */
+  band: string;
 }
 
-export const DEFAULT_PLAN: PlanChoice = { cycle: 0, egg: "own", med: false, age: "25-30" };
+/** The plan to start from: one cycle, own eggs, no medication, the default package. */
+export function defaultPlan(prices: LandingPrices): PlanChoice {
+  return { cycles: 1, egg: prices.eggs.find((e) => e.id === "own")?.id ?? prices.eggs[0]?.id ?? "", med: false, band: prices.defaultBandId };
+}
 
-/** A plan from the page's query string, falling back to the default for anything missing or unknown. */
-export function planFromParams(p: Record<string, string | string[] | undefined>): PlanChoice {
+/** A plan from the page's query string; anything missing or not offered falls back to the default. */
+export function planFromParams(p: Record<string, string | string[] | undefined>, prices: LandingPrices | null): PlanChoice | null {
+  if (!prices) return null;
   const one = (k: string) => (Array.isArray(p[k]) ? p[k]?.[0] : (p[k] as string | undefined));
-  const cycle = Number(one("c"));
-  const egg = one("e") as EggId;
-  const age = one("a") as Age;
+  const base = defaultPlan(prices);
+  const cycles = Number(one("c"));
+  const egg = one("e") ?? "";
+  const band = one("a") ?? "";
+  const chosen = prices.bands.find((b) => b.id === band) ?? prices.bands.find((b) => b.id === base.band)!;
   return {
-    cycle: Number.isInteger(cycle) && cycle >= 0 && cycle < CYCLES.length ? cycle : DEFAULT_PLAN.cycle,
-    egg: EGGS.some((e) => e.id === egg) ? egg : DEFAULT_PLAN.egg,
-    med: one("m") === "1",
-    age: age in MEDICATION ? age : DEFAULT_PLAN.age,
+    cycles: prices.cycles.some((r) => r.cycles === cycles) ? cycles : base.cycles,
+    egg: prices.eggs.some((e) => e.id === egg) ? egg : base.egg,
+    med: one("m") === "1" && chosen.medicationNgn !== null,
+    band: chosen.id,
   };
 }
 
-export const planQuery = (c: PlanChoice) => `c=${c.cycle}&e=${c.egg}&m=${c.med ? 1 : 0}&a=${c.age}`;
+export const planQuery = (c: PlanChoice) => `c=${c.cycles}&e=${encodeURIComponent(c.egg)}&m=${c.med ? 1 : 0}&a=${encodeURIComponent(c.band)}`;
 
-/** What the plan costs in naira: the total, the amount per cycle and the saving. */
-export function planCost(packageNgn: number, c: PlanChoice) {
-  const plan = CYCLES[c.cycle];
-  const perCycle = packageNgn + EGG_DELTA[c.egg] + (c.med ? MEDICATION[c.age] : 0);
-  const full = perCycle * plan.n;
-  const total = full * (1 - plan.discount);
-  return { plan, perCycle, full, total, saving: full - total, egg: EGGS.find((e) => e.id === c.egg)! };
+const cycleName = (n: number) => (n === 1 ? "One" : n === 2 ? "Two" : n === 3 ? "Three" : String(n));
+export const cycleLabel = (n: number) => cycleName(n);
+export const planName = (n: number) => `${cycleName(n)}-cycle plan`;
+
+export interface PlanCost {
+  band: PackageBand;
+  egg: EggOption | null;
+  cycles: number;
+  discountBps: number;
+  /** Each procedure line of the package, the egg source and the medication, per cycle. */
+  lines: { name: string; sub?: string; ngn: number }[];
+  perCycle: number;
+  /** Before the discount. */
+  subtotal: number;
+  saving: number;
+  total: number;
+  /** The text under the plan name, such as "Own eggs, without medication". */
+  summary: string;
+}
+
+/** What the plan costs, worked out the way the service does: per cycle, times the cycles, less the discount (rounded half up to the kobo). */
+export function planCost(prices: LandingPrices, c: PlanChoice): PlanCost {
+  const band = prices.bands.find((b) => b.id === c.band) ?? prices.bands.find((b) => b.isDefault)!;
+  const egg = prices.eggs.find((e) => e.id === c.egg) ?? null;
+  const med = c.med && band.medicationNgn !== null ? band.medicationNgn : null;
+  const rule = prices.cycles.find((r) => r.cycles === c.cycles) ?? prices.cycles[0];
+  const lines: PlanCost["lines"] = band.items.map((i) => ({ name: i.name, ngn: i.ngn }));
+  if (egg) lines.push({ name: "IVF + ICSI cycle", sub: egg.name, ngn: egg.ngn });
+  if (med !== null) lines.push({ name: "Medication", ngn: med });
+  const perCycleKobo = Math.round(lines.reduce((s, l) => s + l.ngn, 0) * 100);
+  const subtotalKobo = perCycleKobo * rule.cycles;
+  const savingKobo = Math.floor((subtotalKobo * rule.discountBps) / 10000 + 0.5);
+  return {
+    band,
+    egg,
+    cycles: rule.cycles,
+    discountBps: rule.discountBps,
+    lines,
+    perCycle: perCycleKobo / 100,
+    subtotal: subtotalKobo / 100,
+    saving: savingKobo / 100,
+    total: (subtotalKobo - savingKobo) / 100,
+    summary: `${egg ? egg.name : band.name}, ${med !== null ? "with" : "without"} medication`,
+  };
 }

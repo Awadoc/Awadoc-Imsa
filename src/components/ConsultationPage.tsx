@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useLandingPrices } from "@/components/PricesProvider";
 import { formatPrice } from "@/lib/currency";
-import { planCost, type PlanChoice } from "@/lib/pricingPlan";
+import { planCost, planName, type PlanChoice } from "@/lib/pricingPlan";
 import { useCurrencyStore } from "@/store/useCurrencyStore";
 
 const EMAIL = "genomics@awadoc.com";
@@ -22,7 +22,7 @@ const pillInk =
 
 // "Talk to us first": a short form for a consultation with a specialist. It is sent as an email to the care team (the person presses send in their mail
 // app), and the plan chosen on the pricing page is shown beside it.
-export default function ConsultationPage({ plan }: { plan: PlanChoice }) {
+export default function ConsultationPage({ plan }: { plan: PlanChoice | null }) {
   const currency = useCurrencyStore((s) => s.currency);
   const prices = useLandingPrices();
   const [errors, setErrors] = useState<Errors>({});
@@ -38,7 +38,7 @@ export default function ConsultationPage({ plan }: { plan: PlanChoice }) {
       </>
     );
   };
-  const cost = prices ? planCost(prices.packageNgn, plan) : null;
+  const cost = prices && plan ? planCost(prices, plan) : null;
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -59,7 +59,7 @@ export default function ConsultationPage({ plan }: { plan: PlanChoice }) {
     }
     setErrors({});
     setConsentBad(false);
-    const planLine = cost ? `${cost.plan.name}, ${cost.egg.title}${cost.egg.sub ? ` (${cost.egg.sub.toLowerCase()})` : ""}, ${plan.med ? "with" : "without"} medication` : "";
+    const planLine = cost ? `${planName(cost.cycles)}, ${cost.summary}` : "";
     const body = [
       "Consultation request",
       "",
@@ -225,11 +225,8 @@ export default function ConsultationPage({ plan }: { plan: PlanChoice }) {
           )}
           {cost && (
             <div className="mt-[22px] rounded-[20px] bg-white/6 p-5">
-              <b className="block font-heading text-xl font-semibold tracking-[-0.02em]">{cost.plan.name}</b>
-              <p className="m-0 mt-1 text-sm text-[#a8b0bb]">
-                {cost.egg.title}
-                {cost.egg.sub ? ` (${cost.egg.sub.toLowerCase()})` : ""}, {plan.med ? "with" : "without"} medication
-              </p>
+              <b className="block font-heading text-xl font-semibold tracking-[-0.02em]">{planName(cost.cycles)}</b>
+              <p className="m-0 mt-1 text-sm text-[#a8b0bb]">{cost.summary}</p>
               <div className="mt-4 font-heading text-[34px] leading-none font-bold tracking-[-0.04em] tabular-nums">
                 {money(cost.total)}
                 <small className="mt-1.5 block font-sans text-[13px] font-medium tracking-normal text-[#8a93a0]">Paid later</small>

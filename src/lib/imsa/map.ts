@@ -1,6 +1,6 @@
 // Client safe helpers for the booking form: what the form's choices become in the API, dates in West Africa Time, and the
 // submission that is sent. Nothing secret lives here.
-import type { ApiGenotype, Gender, Submission } from "@/lib/imsa/types";
+import type { ApiGenotype, Gender, ImsaConfig, Submission } from "@/lib/imsa/types";
 import type { BookingData, Genotype } from "@/store/useBookingStore";
 
 export const TIME_ZONE = "Africa/Lagos";
@@ -110,11 +110,29 @@ export function internationalPhone(dial: string, phone: string): string {
 const asGender = (g: string): Gender | null => (g === "Female" ? "female" : g === "Male" ? "male" : null);
 
 /** The submission for a booking. `verificationId` and `consentVersion` come from the verified email and the current config. */
-export function buildSubmission(d: BookingData, verificationId: string, consentVersion: string): Submission {
+export function buildSubmission(
+  d: BookingData,
+  verificationId: string,
+  consentVersion: string,
+  pricing?: { config: ImsaConfig; plan: { cycles: number; egg: string; med: boolean } | null },
+): Submission {
+  // A package booking sends the choices the price depends on (never an amount or a package id: the service picks the package from the ages and prices it).
+  const eggs = pricing?.config.eggOptions ?? [];
+  const rules = pricing?.config.cycleDiscounts ?? [];
+  const plan = pricing?.plan;
+  const eggSource = eggs.length ? (eggs.some((e) => e.id === plan?.egg) ? plan!.egg : (eggs.find((e) => e.id === "own") ?? eggs[0]).id) : undefined;
   const booking: Submission["booking"] =
     d.product === "virtual"
       ? { purchaseType: "virtual_consultation", slotId: d.slotId }
-      : { purchaseType: "full_package", preferredDate: d.date, preferredTime: to24h(d.hour ?? 0, d.minute, d.ampm) };
+      : {
+          purchaseType: "full_package",
+          preferredDate: d.date,
+          preferredTime: to24h(d.hour ?? 0, d.minute, d.ampm),
+          ...(eggSource ? { eggSource } : {}),
+          includeMedication: !!plan?.med,
+          cycles: rules.some((r) => r.cycles === plan?.cycles) ? plan!.cycles : 1,
+          ...(pricing?.config.pricingRevision !== undefined ? { pricingRevision: pricing.config.pricingRevision } : {}),
+        };
   const name = fullName(d.first1, d.last1);
   const dependent = d.who === "dependent";
   const patientName = dependent ? fullName(d.patientFirst, d.patientLast) : name;

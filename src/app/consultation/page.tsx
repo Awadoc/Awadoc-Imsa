@@ -17,7 +17,7 @@ export default async function Consultation({ searchParams }: { searchParams: Pro
     <PricesProvider prices={prices}>
       <div data-page className="home-nohemi book-fade min-h-screen bg-tint font-sans text-muted">
         <PageNav />
-        <ConsultationPage plan={planFromParams(params)} />
+        <ConsultationPage plan={planFromParams(params, prices)} />
       </div>
     </PricesProvider>
   );

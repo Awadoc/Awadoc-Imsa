@@ -1,4 +1,4 @@
-// The shapes of the IMSA website API (contract revision 2026-12-01, see the imsabacked guide). Money is always an integer in kobo
+// The shapes of the IMSA website API (contract revision 2026-12-03, see the imsabacked guide). Money is always an integer in kobo
 // (minor NGN units). Only these website endpoints are used; the admin endpoints are never called from this site.
 
 export type Gender = "male" | "female";
@@ -17,7 +17,22 @@ export interface PackageEntry {
   minAge: number | null;
   maxAge: number | null;
   items: PackageItem[];
+  /** Medication for this age package, per cycle. null or absent: not offered. Zero: included when chosen. */
+  medicationPriceMinor?: number | null;
+  /** The base procedure lines' sum, per cycle. It does not include the egg source or medication. */
   totalMinor: number;
+}
+
+export interface EggOption {
+  id: "own" | "known" | "unknown";
+  name: string;
+  priceMinor: number;
+}
+
+export interface CycleDiscount {
+  cycles: number;
+  /** Basis points: 1000 = 10%. */
+  discountBps: number;
 }
 
 /** GET /web/imsa/config: only the fields the site uses. */
@@ -34,6 +49,11 @@ export interface ImsaConfig {
   packages: PackageEntry[];
   defaultPackageId: string;
   fullPackageFeeMinor: number;
+  /** Empty (or absent) for the older pricing without egg choices. Otherwise all three of own, known and unknown. */
+  eggOptions?: EggOption[];
+  cycleDiscounts?: CycleDiscount[];
+  /** Echoed in a package booking, so a price that changed after the preview is caught (409). */
+  pricingRevision?: number;
   slotMinutes: number;
   holdMinutes: number;
   consentVersion: string;
@@ -57,6 +77,22 @@ export interface PackageSelection {
   /** Absent or null on bookings saved before this field existed: never guess it. */
   pricingSource?: PricingSource | null;
   pricingDate: string;
+  /** What was chosen and how it was priced. Null or absent on bookings saved before these choices existed: never guess it. */
+  purchaseOptions?: PurchaseOptions | null;
+}
+
+export interface PurchaseOptions {
+  eggSource: string;
+  eggName: string;
+  eggPriceMinor: number;
+  includeMedication: boolean;
+  /** The amount charged: zero when medication was not chosen. */
+  medicationPriceMinor: number;
+  cycles: number;
+  discountBps: number;
+  perCycleMinor: number;
+  subtotalMinor: number;
+  discountMinor: number;
 }
 
 export interface Pricing {
@@ -121,7 +157,19 @@ export interface Submission {
   };
   partner: (Omit<SubmissionPerson, "fullName"> & { fullName: string | null; email: null; phoneNumber: null }) | null;
   location: { countryCode: string; region: string; city: string; addressLine: string; postalCode: string | null };
-  booking: { purchaseType: "virtual_consultation"; slotId: string } | { purchaseType: "full_package"; preferredDate: string; preferredTime: string };
+  booking:
+    | { purchaseType: "virtual_consultation"; slotId: string }
+    | {
+        purchaseType: "full_package";
+        preferredDate: string;
+        preferredTime: string;
+        /** Required when the config has egg options; omitted otherwise. */
+        eggSource?: string;
+        includeMedication: boolean;
+        cycles: number;
+        /** The config's pricingRevision the preview was based on. */
+        pricingRevision?: number;
+      };
   consents: { healthDataProcessing: true; referralSharing: true; authorityToBook: true; version: string };
   preparation: null;
 }

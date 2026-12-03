@@ -1,0 +1,2060 @@
+# IMSA website and admin API integration guide
+
+Contract revision: **2026-12-03**. This is a standalone handoff for the developers
+building the genomics booking website and its internal admin screens. It describes
+the implemented backend contract; access to the source repository or another API
+manual is not required. Examples are synthetic and show a booking submitted during
+2026. Replace example dates, identities, IDs and tokens with actual values.
+
+The API supports two purchases: a virtual consultation in a published appointment
+slot, and a complete treatment package whose appointment is confirmed by staff.
+Package pricing uses optional birth-year inputs with **female-first precedence**. Website/admin
+screens must be built separately; API availability does not imply a screen exists.
+
+## Changelog
+
+Newest changes appear first. Dates identify document/contract revisions, not a
+confirmation that a deployment is live. Use the linked sections for the complete
+request and response contracts.
+
+### 2026-12-03 — Medication, egg source and prepaid cycles
+
+One package per age group is retained. Package `items` and `totalMinor` remain
+base procedure prices per cycle; they exclude selected eggs and medication.
+`fullPackageFeeMinor` remains the default **base** procedure total, not a complete
+configured quote. The client must add choices for its preview, then display the
+backend-created receipt amount before starting payment.
+
+Configuration and admin settings add:
+
+| Field | Meaning |
+|---|---|
+| `packages[].medicationPriceMinor` | Nullable/optional kobo price for medication for this age package. Null/absent means unavailable, zero means included at no extra charge when selected. |
+| `eggOptions` | Empty for legacy pricing, or exactly three unique `{ id, name, priceMinor }` rows. Fixed IDs: `own`, `known`, `unknown`. Prices are additive per cycle. |
+| `cycleDiscounts` | Unique `{ cycles, discountBps }` rules for cycle counts 1–3. One cycle with 0 basis points is required; 1000 basis points = 10%. Missing old configuration defaults to only one cycle. |
+| `pricingRevision` | Public configuration version corresponding to the admin revision. Echo in new package booking requests; no staff-only configuration is exposed. |
+
+Example additions to a complete admin settings PUT (keep all other editable
+fields and `expectedRevision`):
+
+```json
+{
+  "eggOptions": [
+    { "id": "own", "name": "Own eggs", "priceMinor": 350000000 },
+    { "id": "known", "name": "Donor eggs (known recipient)", "priceMinor": 345000000 },
+    { "id": "unknown", "name": "Donor eggs (unknown recipient)", "priceMinor": 375000000 }
+  ],
+  "cycleDiscounts": [
+    { "cycles": 1, "discountBps": 0 },
+    { "cycles": 2, "discountBps": 1000 },
+    { "cycles": 3, "discountBps": 1500 }
+  ]
+}
+```
+
+For the supplied proposal, base procedures sum to NGN 7m **excluding IVF/ICSI**:
+genotype 500k, PGT-M 4.8m, transfer 1m, coordination 700k. The egg-source prices
+above contain IVF/ICSI. Do not retain a separate IVF charge in those base lines.
+Set medication on the 18–24 / 25–30 / 31–35 packages to 200000000 / 300000000 /
+400000000 kobo respectively. These are source setup examples, not deployed prices.
+Existing package contents are not rewritten automatically.
+
+Full-package booking adds the following fields inside `booking`:
+
+```json
+{
+  "purchaseType": "full_package",
+  "preferredDate": "2026-12-10",
+  "preferredTime": "10:00",
+  "eggSource": "own",
+  "includeMedication": true,
+  "cycles": 3,
+  "pricingRevision": 7
+}
+```
+
+These fields are invalid on consultation bookings. Unknown keys such as amount
+or caller-selected package overrides are rejected. Legacy requests without
+choices retain one cycle/no medication when egg options are unconfigured.
+Configured eggs require a selected configured source and current pricingRevision.
+Any supplied stale pricingRevision returns 409. Refresh configuration, review the
+new total, then resubmit; never silently retry a changed price. Missing medication
+price or unavailable cycles return 422. Age matching retains female-first
+precedence, WAT submission year, default fallback and non-overlapping variants.
+
+Calculation: `(sum(items) + eggPrice + includedMedicationPrice) * cycles`, less
+the cycle rule's discount on that entire subtotal. Discount rounds half-up to
+integer kobo. Purchases above 20000000000 kobo are rejected; provider limits are
+independent. With NGN 7m base, own eggs and NGN 3m medication, three cycles cost
+NGN 34,425,000 after the 15% discount.
+
+Saved `packageSelection.purchaseOptions` is nullable/absent for old records.
+When present, it contains `eggSource`, `eggName`, `eggPriceMinor`,
+`includeMedication`, `medicationPriceMinor` (the charged amount, zero when excluded),
+`cycles`, `discountBps`, `perCycleMinor`, `subtotalMinor`, `discountMinor`.
+`packageItems` now includes selected egg/medication lines **per cycle** before
+discount; their sum is `perCycleMinor`, not the whole multi-cycle charge. Reserved
+line IDs are `option-eggs` and `option-medication`. Receipts, recovery, status,
+payment and admin detail reuse that snapshot. Invoice lines use cycle quantity
+and one stored discount. Never infer missing choices on old records.
+
+Rollout: deploy core/generated Prisma client first, update admin and website,
+configure/review prices, then enable purchases. Keep old full-replacement admin
+clients away from configured settings. Run the high-value Mongo persistence suite
+and provider acceptance before live use; the feeMinor storage representation now
+supports integer kobo beyond Int32. No clinical cutoff or treatment-cycle
+fulfillment tracking is added by this pricing change.
+
+### 2026-12-01 — Doctor-specific consultation availability
+
+- New individual and bulk publication requires one normalized `doctorEmail`. No doctor account is created. Same-doctor overlaps return 409; different doctors can publish simultaneous consultations. Legacy unassigned published slots block overlapping publication until withdrawn manually.
+- Public availability returns one randomly selected available slot per UTC start time. It keeps `slotId`, `startsAt`, `endsAt`; doctor emails and capacity remain private. Checkout still holds the exact returned ID, and conflicts require refreshing availability.
+- Admin lists add nullable `doctorEmail`; registration details add nullable `slotId`. Consultation appointment PUT now requires `{ slotId, expectedRevision }`; package PUT keeps `{ date, time, expectedRevision }`. Mixed bodies return 422.
+- `POST /admin-api/imsa/slots/bulk-withdraw` withdraws selected IDs with per-slot results. Held/booked slots remain protected; partial success is retained.
+- Assigned doctors receive confirmed/updated/removed appointment emails through the existing outbox. No timed doctor reminders are scheduled. Deploy core and admin together; this revision is not a deployment confirmation.
+
+### 2026-11-11 — Optional demographics and female-first package pricing
+
+| What changed | Previously | Current behavior | What integrators need to update |
+|---|---|---|---|
+| Patient birth year | `patient.yearOfBirth` was required for both purchases. | Optional; omission or null is accepted. | Remove the API-required assumption. The website may still require it for its form experience. |
+| New demographic inputs | No gender fields, partner birth year or explicit female birth year were accepted. | Optional `patient.gender`, `partner.gender`, `partner.yearOfBirth` and top-level `femaleYearOfBirth` are accepted. Gender is `male`/`female`; all these fields also accept null. | Add these keys to request types as optional. Deploy backend support before sending them; older strict validators reject unknown keys. See [submission fields](#submission-fields). |
+| Package pricing precedence | Only the main patient's birth year determined the age band. | Use `femaleYearOfBirth`, then female patient with a birth year, then female partner with a birth year, then patient birth year. If both people are female with years, the patient wins. | Update any pricing previews and explanatory text. Always display the backend's returned price for confirmation; do not submit a package or amount override. See [age matching](#23-age-matching-and-website-display). |
+| No applicable birth year | Missing patient birth year caused validation failure. | Select the unrestricted default package directly, with `pricingAge: null`. Missing age is never treated as zero. | Allow successful bookings without birth years and handle a null pricing age. |
+| Saved pricing source | Package selection included age/date but no source. | New package selections also include `pricingSource`: `female_year_of_birth`, `patient`, `partner` or `default`. Existing saved selections may omit it or return null. | Extend receipt, recovery, payment/status and admin detail types. Display saved metadata without inferring a source for existing bookings. See [receipt pricing](#45-post-webimsaregistrations). |
+| Validation examples and field tables | Birth-year examples described missing values as invalid. | Missing/null demographics are allowed; supplied birth years must still be positive integers no later than the current WAT year. Invalid supplied gender/year returns 422. | Accept omission/null, while validating supplied values. Send neither empty strings, calculated ages nor full DOB. |
+
+Age still uses the WAT year on submission day. Consultation fees, appointment-date
+handling and preservation of existing booking prices have not changed. The guide
+now includes a default-package pricing example with null age.
+
+### 2026-11-11 — Revision-protected admin settings saves
+
+| What changed | Previously | Current behavior | What integrators need to update |
+|---|---|---|---|
+| Settings version | Full settings replacement had no stale-write check. | Admin settings GET/PUT responses include `revision`. PUT requires `expectedRevision`; a stale value returns 409 without replacing settings, and an omitted value returns 422. | Read settings first and send that revision with the complete editable PUT payload. Do not copy response-only `revision` into the payload. See [admin settings](#52-get-admin-apiimsasettings). |
+| Save acknowledgement and conflicts | An acknowledgement could be treated as proof that the submitted draft was current. | A successful PUT returns the canonical saved settings. A rejected stale save requires review of the latest settings. | Adopt the successful response as the new baseline. On 409, keep the draft, fetch the latest settings and require explicit review before another save; never retry the stale PUT automatically. |
+
+Deploy the revised backend before an admin client that requires revisions. The
+admin-only `revision` field remains private. Public config exposes the separate
+`pricingRevision` value for checking package-price previews, as described in the
+2026-12-03 pricing change above.
+
+### 2026-11-10 — Standalone integration reference
+
+The guide was expanded from an endpoint summary into a reference usable without
+repository access: explained configuration tables, complete request/response
+examples, all website/admin endpoints, authentication, booking/payment/recovery
+flows, units, validation rules and errors. This was a documentation expansion;
+the behavior changes above supersede its earlier patient-only pricing and
+unversioned settings descriptions.
+
+## Contents
+
+- [Changelog](#changelog)
+
+1. [Connection, authentication and response format](#1-connection-authentication-and-response-format)
+2. [Configuration and package pricing](#2-configuration-and-package-pricing)
+3. [Website integration sequence](#3-website-integration-sequence)
+4. [Website endpoint reference](#4-website-endpoint-reference)
+5. [Admin endpoint reference](#5-admin-endpoint-reference)
+6. [Errors, retries and integration checklist](#6-errors-retries-and-integration-checklist)
+
+## 1. Connection, authentication and response format
+
+### 1.1 Addresses and credentials to obtain
+
+| Item | Value or source | How it is used |
+|---|---|---|
+| Core API origin (`CORE_BASE_URL` in the curl examples) | Obtain the environment's HTTPS API origin from the backend operator, without a trailing slash. This host is not supplied by this document. | Prefix every API path below with it. Do not assume the genomics or internal website host is the API host. |
+| Public website origin | `https://genomics.awadoc.com` | Hosts the registration UI and `/booking/:registrationId` continuation page. |
+| Internal admin origin | `https://internal.awadoc.com/` by default | Hosts authenticated staff screens. Staff email links add `?reference=<registration-reference>`. |
+| Website server key | Obtain the value corresponding to core `WEB_API_KEY`. | Website server adds `x-web-api-key` to every `/web/imsa/*` request. Keep it out of browser code. |
+| Admin server key | Obtain the value corresponding to core `ADMIN_API_KEY`. | Admin server adds `x-api-key` to every `/admin-api/*` request, including login. It is a different key from the website key. |
+| Admin login | An active operator account and its password, provisioned by the organization. | Login returns an admin bearer token. IMSA endpoints also check current permissions. |
+| Booking continuation token | Returned by registration/access recovery, or read from the applicant email link. | Authorizes payment/status/slot operations on one registration for seven days. It is not an admin token. |
+
+`IMSA_TOKEN_SECRET` is a backend signing secret. Integrators never need its value.
+The website server key alone does not authorize access to an existing booking's
+payment endpoints; the registration's bearer token is also required.
+
+### 1.2 Headers
+
+| Request | Required headers |
+|---|---|
+| Website config, slots, OTP, registration and access recovery | `x-web-api-key: <website-server-key>`; add `Content-Type: application/json` when sending JSON. |
+| Website payment, payment status and paid-slot selection | The website key plus `Authorization: Bearer <continuation-token>`. |
+| Registration submission | Website key plus `Idempotency-Key: <new-UUID>`; use JSON or the multipart format in §4.5. |
+| Admin login | `x-api-key: <admin-server-key>` and `Content-Type: application/json`. |
+| Every IMSA admin endpoint | Admin key plus `Authorization: Bearer <admin-token>`; JSON content type for JSON bodies. |
+
+In a browser application, call a trusted website/admin server adapter. That adapter
+holds the API key and forwards the appropriate bearer token. Never embed either
+server API key in client JavaScript, mobile code, or a public repository. Do not
+forward arbitrary browser headers as trusted identity.
+
+### 1.3 JSON envelope and HTTP status
+
+Successful JSON responses use this envelope. The endpoint sections show the full
+response or explicitly show only its `data` value; they use the same envelope.
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "example": "The endpoint payload is here"
+  }
+}
+```
+
+Read `response.data` after checking the HTTP status and `success`. `message` is
+human-readable; use machine codes and fields for application decisions. Reads and
+most updates return HTTP 200; registration and slot creation return HTTP 201.
+
+Error example (HTTP 422):
+
+```json
+{
+  "success": false,
+  "message": "Request validation failed",
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "details": [
+      {
+        "path": "body.patient.yearOfBirth",
+        "message": "Expected number, received string",
+        "code": "invalid_type"
+      }
+    ]
+  },
+  "data": {
+    "errorCode": "VALIDATION_ERROR",
+    "errorDescription": "Request validation failed"
+  }
+}
+```
+
+Use `error.code`, `message` and optional `error.details`. Each validation detail
+identifies a field by dot path, an explanation and a validation code. Some errors
+have no `details`. `data.errorCode`/`data.errorDescription` are legacy mirrors;
+new clients should use `error`. Do not assume a 2xx browser redirect from checkout
+means that a payment was verified.
+
+All IMSA responses use `Cache-Control: private, no-store`. A successful admin report
+download is binary, with download/content-type headers, rather than a JSON envelope.
+
+### 1.4 Field conventions
+
+| Convention | Meaning |
+|---|---|
+| Money | Integer **minor NGN units** (kobo); divide by 100 for naira. `5000000` = ₦50,000; `750000000` = ₦7,500,000. Currency is `NGN`. |
+| UTC instant | ISO 8601 timestamp ending in `Z`, e.g. `2026-12-10T09:00:00.000Z`. Use this for slot queries/publication and returned timestamps. |
+| Appointment day/time | `YYYY-MM-DD` and 24-hour `HH:mm`, interpreted in `Africa/Lagos` (WAT, UTC+01:00). `2026-12-10` + `10:00` = `2026-12-10T09:00:00.000Z`. |
+| Year of birth | Optional JSON integer, not a string or date. Supplied years must be positive and no later than the current WAT year. |
+| Omitted optional field | Usually normalized to `null`, as stated in the submission tables. Do not send empty strings where `null` is intended. |
+| Unknown fields | New submission/settings JSON objects are strict. Extra fields, prices or package overrides cause validation errors. |
+| `registrationId` / `slotId` | Opaque 24-character hexadecimal IDs. Do not derive them from names/references. |
+| Registration `reference` | Human booking code, e.g. `IMSA-ABC123DEF456`. Use for support and access recovery. |
+| Payment `reference` | Provider attempt reference returned by checkout, e.g. `AWD-IMSA-...`. It is **different from** the registration reference. |
+| `verificationId`, `reportId`, idempotency key | UUID strings. Use the actual value from the relevant operation. |
+
+## 2. Configuration and package pricing
+
+### 2.1 Public config: `GET /web/imsa/config`
+
+Required auth: website server key. No body or bearer token. HTTP 200 returns the
+following example of a configured service (these are illustrative live values,
+not a claim that the production deployment is ready):
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "enabled": true,
+    "startDate": "2026-12-01",
+    "endDate": "2027-02-28",
+    "minLeadDays": 2,
+    "excludedWeekdays": [
+      0
+    ],
+    "virtualFeeMinor": 5000000,
+    "inPersonFeeMinor": 0,
+    "packages": [
+      {
+        "id": "full-package",
+        "name": "Full package",
+        "minAge": null,
+        "maxAge": null,
+        "medicationPriceMinor": null,
+        "items": [
+          {
+            "id": "full-package",
+            "name": "Full package",
+            "priceMinor": 750000000
+          }
+        ],
+        "totalMinor": 750000000
+      },
+      {
+        "id": "ages-18-25",
+        "name": "Ages 18–25",
+        "minAge": 18,
+        "maxAge": 25,
+        "medicationPriceMinor": 200000000,
+        "items": [
+          {
+            "id": "genotype",
+            "name": "Genotype test",
+            "priceMinor": 50000000
+          },
+          {
+            "id": "pgt-m",
+            "name": "PGT-M",
+            "priceMinor": 480000000
+          },
+          {
+            "id": "transfer",
+            "name": "Frozen embryo transfer",
+            "priceMinor": 100000000
+          },
+          {
+            "id": "coordination",
+            "name": "Care and coordination",
+            "priceMinor": 70000000
+          }
+        ],
+        "totalMinor": 700000000
+      }
+    ],
+    "eggOptions": [
+      { "id": "own", "name": "Own eggs", "priceMinor": 350000000 },
+      { "id": "known", "name": "Donor eggs (known recipient)", "priceMinor": 345000000 },
+      { "id": "unknown", "name": "Donor eggs (unknown recipient)", "priceMinor": 375000000 }
+    ],
+    "cycleDiscounts": [
+      { "cycles": 1, "discountBps": 0 },
+      { "cycles": 2, "discountBps": 1000 },
+      { "cycles": 3, "discountBps": 1500 }
+    ],
+    "pricingRevision": 7,
+    "defaultPackageId": "full-package",
+    "packageEnabled": true,
+    "slotMinutes": 30,
+    "holdMinutes": 15,
+    "consentVersion": "imsa-v1",
+    "reminderAfterHours": 24,
+    "packageItems": [
+      {
+        "id": "full-package",
+        "name": "Full package",
+        "priceMinor": 750000000
+      }
+    ],
+    "fullPackageFeeMinor": 750000000,
+    "timeZone": "Africa/Lagos",
+    "ready": true,
+    "reportsAvailable": true
+  }
+}
+```
+
+The same configuration fields appear in admin settings. The table explains their
+meaning, defaults/limits, and whether they may be sent in the admin settings PUT.
+A field marked **derived** is returned for display/decision-making and must not be
+sent as an editable value.
+
+| Field | Type | Meaning and how to use it | Default / validation | Admin PUT |
+|---|---|---|---|---|
+| `enabled` | boolean | Operator switch allowing new registrations. Offer booking only when this and `ready` are true. It does not indicate payment success. | `false`; required in PUT. | Editable |
+| `ready` | boolean | Deployment can accept intake: email/payment configuration, valid booking/admin URLs, signing secret and at least one staff recipient are available. A true value does not publish slots or enable package checkout. | Derived. | Omit |
+| `startDate` | date string | First permitted **appointment date**, inclusive, in WAT. This is not the date the registration website opens. | Empty until configured; required in PUT; nonempty to enable intake. | Editable |
+| `endDate` | date string | Last permitted appointment date, inclusive. Must not precede `startDate`. | Empty until configured; required in PUT; nonempty to enable intake. | Editable |
+| `minLeadDays` | integer | New bookings require an appointment day at least this many WAT calendar days after today. The chosen instant must also be in the future. Applies to package preferences and consultation submission. | `2`; 0–90; required in PUT. | Editable |
+| `excludedWeekdays` | integer array | Appointment weekdays unavailable for new bookings/slot publication. Numbering: 0 Sunday, 1 Monday, …, 6 Saturday. | `[0]`; at most six entries, each 0–6; required in PUT. | Editable |
+| `virtualFeeMinor` | integer | The complete virtual consultation fee, independent of package variants. Display as NGN minor units converted to naira. | `5000000`; 0–2000000000, strictly positive when enabling intake; required in PUT. | Editable |
+| `inPersonFeeMinor` | integer | Historical physical-consultation setting. It does **not** expose a new physical consultation purchase. Do not render it as an available product. | `0`; 0–2000000000; omitted PUT resets it to 0. | Legacy editable |
+| `packages` | array | Full-package catalogue. Every entry has its own procedure breakdown and derived total. See §2.2. | 1–30 entries; initial catalogue is one unrestricted package at ₦7.5m; required in PUT. | Editable, omit each `totalMinor` |
+| `eggOptions` | array | Shared additive egg-source prices used by every package. Empty means legacy pricing; configured choices require all three fixed IDs. | Defaults to `[]` or exactly three unique entries (`own`, `known`, `unknown`); price 0–2000000000 minor units. | Editable |
+| `cycleDiscounts` | array | Discounts for prepaid cycle counts. `discountBps` is basis points (1000 = 10%). | Defaults to one cycle at 0%; 1–3 unique cycle counts from 1–3, each 0–9900 bps, and one-cycle/0-bps is mandatory. | Editable |
+| `pricingRevision` | integer | Version of pricing configuration used for a client preview. Send it with a package booking so a changed price can be reviewed. | Derived from settings revision; nonnegative. | Omit |
+| `defaultPackageId` | string | Identifies the featured package for website display and fallback price for ages not covered by a variant. Must identify one catalogue entry. | Initial ID `full-package`; required in PUT. | Editable |
+| `packageItems` | item array | Read-only compatibility alias for the default package's `items`. It is not necessarily the current patient's package. | Derived. | Omit |
+| `fullPackageFeeMinor` | integer | Read-only sum of default package procedure lines per cycle. It excludes selected egg and medication charges and any cycle discount. Use as a base-price display, not a client-submitted charge. | Derived; initial value `750000000`. | Omit |
+| `packageEnabled` | boolean | Separate switch for accepting new full-package registrations. Package booking requires `enabled && ready && packageEnabled`. | `false`; omitted PUT resets it to false. | Editable |
+| `slotMinutes` | integer | Default duration of subsequently published consultation slots when no per-slot duration is supplied. Existing slots retain their duration. | `30`; 5–240; omitted PUT resets it to 30. | Editable |
+| `holdMinutes` | integer | Duration of the initial consultation payment hold. Holds begin at checkout, not when listing/selecting a slot in the form. | `15`; 5–60; omitted PUT resets it to 15. | Editable |
+| `consentVersion` | string | Version of the consent copy accepted by the form. Send this exact value in `consents.version`. A version conflict requires showing current copy again. | `imsa-v1`; trimmed nonempty string, max 100; required in PUT. | Editable |
+| `reminderAfterHours` | integer | When the single unpaid applicant reminder becomes due, measured from registration creation. It is not a checkout expiry or repeated reminder interval. | `24`; 1–168; required in PUT. | Editable |
+| `reportsAvailable` | boolean | Reports are enabled and private storage plus any enabled scanner are healthy. Show uploads only when true; false does not by itself close JSON intake. | Derived from deployment health and `IMSA_REPORTS_ENABLED`. | Omit |
+| `timeZone` | string | Zone for rendering appointment times and calculating pricing year. Do not use the browser's local zone for those rules. | Fixed `Africa/Lagos`. | Omit |
+| `staffNotificationEmails` | string array, **admin only** | Recipients for verified-payment, payment-mismatch and paid-consultation scheduling alerts. Hidden from public config. Empty means intake is not ready. | Up to 20 valid addresses, trimmed/lowercased/deduplicated; default `[]`. | Editable; send explicitly |
+
+Changing settings affects new bookings; existing price and procedure snapshots are
+preserved. Changing reminder timing is not a promise to reschedule an already
+created reminder. The API returns a consent version, **not consent text**; the
+approved wording for that version must be supplied by the product/legal owner.
+
+### 2.2 Catalogue entry and procedure definitions
+
+| Package field | Type | Meaning / rules |
+|---|---|---|
+| `id` | string | Stable unique package slug: 1–64 characters, lowercase letters/digits/`_`/`-`, beginning with a letter or digit. Do not rename IDs just to change display copy. |
+| `name` | string | Human package label, trimmed, 1–150 characters. |
+| `minAge` | integer or null | Inclusive minimum pricing age. Must be null on the default package and nonnegative on every variant. |
+| `maxAge` | integer or null | Inclusive maximum age, at least `minAge`, or null for no upper limit. Both bounds are null on the default. Age bounds must fit a signed 32-bit integer. |
+| `items` | array | Complete ordered list of 1–30 procedure lines for this package. Each variant owns its own list; there is no inherited price delta. |
+| `medicationPriceMinor` | integer or null | Optional age-package medication price, added once per cycle only when selected. Null/absent means unavailable; zero is a valid no-extra-charge selection. Range: 0–2000000000 minor units. |
+| `totalMinor` | integer, derived | Sum of the entry's procedure prices; returned by config/settings GET. Omit on settings PUT. |
+
+| Procedure field | Type | Meaning / rules |
+|---|---|---|
+| `id` | string | Stable slug with the same character rules as package IDs. Unique **within its package**. The reserved option IDs `option-eggs` and `option-medication` cannot be used for configured procedures. |
+| `name` | string | Display/invoice description, trimmed, 1–150 characters. |
+| `priceMinor` | integer | Nonnegative price in kobo, at most 2000000000. Zero-price inclusions are allowed. |
+
+Each configured `eggOptions` row has this shape:
+
+| Field | Type | Meaning / rules |
+|---|---|---|
+| `id` | string | Exactly one of `own`, `known`, or `unknown`; all three unique IDs must be configured together. |
+| `name` | string | Admin-editable display label, trimmed, 1–150 characters. |
+| `priceMinor` | integer | Additive price per cycle in kobo; 0–2000000000. |
+
+Each `cycleDiscounts` row has this shape:
+
+| Field | Type | Meaning / rules |
+|---|---|---|
+| `cycles` | integer | Unique supported cycle count from 1 to 3. Counts 2 or 3 may be omitted to disable those choices. |
+| `discountBps` | integer | Discount in basis points, 0–9900 (1000 = 10%). A one-cycle rule with 0 bps is required. |
+
+An empty egg catalogue preserves legacy one-cycle/no-egg behavior. Missing cycle
+rules in older settings normalize to the required one-cycle/no-discount rule.
+
+A package must have a positive summed total no greater than 2000000000 minor units
+(₦20m). The number of procedures is flexible within 1–30; variants need not contain
+the same number of lines. This is the base procedure total per cycle: egg source
+and medication are additional per-cycle choices and cycle discounts apply after
+multiplying the selected per-cycle amount by the cycle count. No independent total
+override, individual procedure purchase, regional pricing, or automatic
+consultation-fee deduction is supported.
+
+### 2.3 Age matching and website display
+
+All birth-year and gender fields are optional on the backend, for both purchases.
+The website may require them as part of its form experience. Supplied years must
+be positive integers no later than the current WAT year; invalid supplied values
+return 422 rather than silently falling back. Gender accepts `male`, `female`, or null.
+Do not send date of birth or a calculated age.
+
+The backend chooses the pricing birth year in this order:
+
+1. Top-level `femaleYearOfBirth`, when supplied. This is an explicit demographic
+   input, not a client-selected package or amount; it takes priority over both people.
+2. `patient.yearOfBirth` when `patient.gender` is `female` and a year is supplied.
+3. `partner.yearOfBirth` when `partner.gender` is `female` and a year is supplied.
+4. `patient.yearOfBirth`, regardless of gender.
+5. With no applicable year, use the unrestricted default package directly, with
+   `pricingAge: null` and `pricingSource: "default"`. Do not treat missing age as zero.
+
+If both people are female and have birth years, the patient wins. A partner without
+female gender does not supply a fallback year. These rules apply to self/dependent
+bookings; the booker's age is never used.
+
+**Pricing age = WAT calendar year on submission day − selected birth year**.
+Someone born in 2002 submitting during 2026 has pricing age 24, regardless of
+birthday or a future appointment date. Consultation keeps its separate fee even
+when demographics are supplied.
+
+Exactly one package is the unrestricted default. Other age ranges are inclusive
+and cannot overlap: 18–25 includes 18, 24 and 25; a next band starts at 26. Null
+maximum means “and older.” If no variant matches, the default applies. Pricing
+rules are not clinical eligibility rules; there is no automatic minimum-patient-age,
+genotype-pair eligibility or treatment-suitability decision in this release.
+
+The website may display the default with “Pricing may vary based on the female partner's
+age,” or list all variants. Browser calculations are previews. Registration returns
+the authoritative selected breakdown/total for confirmation before payment.
+Selected identity/range, pricing source, nullable pricing age and pricing day,
+procedure lines, purchase choices and final total are saved with the booking.
+Later settings, appointment changes, retries or payments in another year do not
+change that saved price. Historical bookings retain their old prices
+and may have full DOB rather than YOB and no package-selection metadata.
+
+## 3. Website integration sequence
+
+### 3.1 New virtual consultation
+
+1. Fetch config. Require `enabled && ready`, then fetch available slots (§4.4).
+2. Collect main-patient YOB, booker contact and other required fields. Verify the
+   **booker's email** with §4.2–4.3; preserve the verification ID.
+3. Submit the complete form using `booking.purchaseType=virtual_consultation`,
+   a returned `slotId`, the verified email ID and a fresh UUID idempotency key.
+4. Save the returned registration ID/reference/token and show receipt `pricing`.
+   Listing/submitting a slot has not reserved it yet.
+5. Call the payment POST after confirmation. A consultation hold begins here.
+   Redirect to returned `paymentUrl` if present; render `holdExpiresAt` as returned.
+6. After checkout returns, poll the payment-status GET. Confirm payment from
+   `paymentStatus`, and appointment booking from `appointmentStatus` separately.
+7. For a paid consultation with `scheduling_required`, let the patient choose another
+   available slot and call the paid-slot PUT. Do not ask them to pay again.
+
+### 3.2 New full package
+
+1. Fetch config. Require `enabled && ready && packageEnabled`; retain its
+   `pricingRevision` for the quote.
+2. Collect the patient/female-partner birth-year and gender fields used by §2.3.
+   Use these demographics for a preview; the client does not select a package ID.
+3. Let the patient choose an `eggSource` when egg options are configured, whether
+   to include medication when the matched package has a price, and a `cycles`
+   count listed in `cycleDiscounts`. Show per-cycle lines, subtotal, discount and
+   estimated total. Packages do not use or consume consultation slots.
+4. Collect the preferred WAT appointment date/time. Verify the booker email and
+   submit the package plus choices and the same `pricingRevision` used for the
+   preview (§4.5).
+5. Display the backend-selected package and saved receipt pricing as authoritative
+   before initiating payment. On a 409 pricing conflict, reload config, reprice
+   and ask the patient to review before resubmitting.
+6. Verified payment normally yields `awaiting_confirmation`. Tell the applicant
+   staff will confirm the appointment; payment does not promise treatment suitability.
+7. Staff use admin appointment confirmation (§5.8). No component checkout is offered.
+
+### 3.3 Continuation link and access recovery
+
+Build the frontend route **`/booking/:registrationId`** on
+`https://genomics.awadoc.com`. Applicant emails link to:
+
+```text
+https://genomics.awadoc.com/booking/<registrationId>#token=<continuationToken>
+```
+
+Core is configured with `IMSA_BOOKING_URL=https://genomics.awadoc.com/booking`;
+it appends the ID and token fragment. Browsers do not send fragments in the page
+HTTP request. Read `token` from the fragment in browser code and pass it as bearer
+authorization through the trusted server adapter. Keep it out of logs/analytics;
+remove the visible fragment after reading it. Preserve access securely across
+hosted-checkout navigation, or offer the recovery flow when it is lost.
+
+If a token is missing or expires, collect the **registration reference and booker
+email**, run fresh email verification, then call §4.6. Recovery returns the original
+price and a fresh token. There is no public clinical-details/report endpoint.
+All automatic messages reuse the existing core email sender. Support copy uses
+**help@awadoc.com** and asks the applicant to quote their registration reference.
+
+## 4. Website endpoint reference
+
+All paths below are relative to `CORE_BASE_URL`. “Website key” means the
+`x-web-api-key` header from §1.2. No admin bearer token is used on these routes.
+
+### 4.1 `GET /web/imsa/config`
+
+Website key; no body. HTTP 200. The complete example and field definitions are in
+§2.1. Treat `enabled=false` or `ready=false` as closed to new submissions. Report
+unavailability alone should hide optional uploads rather than the whole form.
+
+### 4.2 `POST /web/imsa/email-verifications`
+
+Website key + JSON content type. Issues a code to the booker's email. No booking
+token or user login is required. Request:
+
+```json
+{
+  "email": "booker@example.test"
+}
+```
+
+HTTP 200 response:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "verificationId": "c18d72bf-d94d-4a93-a005-23f20b842aca",
+    "expiresInSeconds": 600
+  }
+}
+```
+
+`email` is trimmed/lowercased, valid, max 254 characters. Codes are six digits
+and normally expire after 600 seconds; use the returned lifetime. Resending means
+calling this endpoint again and retaining the **new** verification ID. Wait at
+least 60 seconds between sends for the same email; `RESEND_TOO_SOON` is HTTP 429.
+No code is returned in this response.
+
+### 4.3 `POST /web/imsa/email-verifications/:verificationId/verify`
+
+Website key + JSON. Use the UUID from §4.2. Request:
+
+```json
+{
+  "email": "booker@example.test",
+  "verificationCode": "012345"
+}
+```
+
+HTTP 200 response:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "verificationId": "c18d72bf-d94d-4a93-a005-23f20b842aca",
+    "verified": true
+  }
+}
+```
+
+Send `verificationCode` as a **six-character string** so leading zeroes survive.
+Email must match the challenge. Verification permits submission/recovery for that
+email for 15 minutes. Repeated wrong guesses exhaust the challenge after five
+wrong attempts; invalid/expired/exhausted sessions return `EMAIL_CODE_INVALID`
+(422). Ask for a new code rather than repeatedly resending the same verification.
+Changing the booker email requires verification for the new address.
+
+### 4.4 `GET /web/imsa/slots?from=<UTC>&to=<UTC>`
+
+Website key; no body. Required `from` and `to` are UTC ISO timestamps ending in `Z`.
+`to` must be after `from`; the window cannot exceed 93 days. Example:
+
+```http
+GET /web/imsa/slots?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z
+```
+
+HTTP 200 response:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "items": [
+      {
+        "slotId": "507f1f77bcf86cd799439012",
+        "startsAt": "2026-12-10T09:00:00.000Z",
+        "endsAt": "2026-12-10T09:30:00.000Z"
+      }
+    ],
+    "timeZone": "Africa/Lagos"
+  }
+}
+```
+
+Returns at most 1,000 distinct start times, sorted by start time, with start `>= from` and
+`< to`. Only future, published, unconfirmed slots without an active hold are listed.
+When several doctors are free at one start time, one underlying slot is chosen randomly for that response. Grouping occurs before the result cap. A held/booked slot is removed from the candidates, so a fresh request can expose another doctor at the same start. The returned end time belongs to the selected slot; durations can differ. Doctor emails are never included.
+
+An empty array means no currently available slots in that window. Shorten the query
+window if it could exceed 1,000. Convert timestamps to WAT for display.
+
+This is availability, not a reservation. Another person may acquire a slot first.
+New submission still checks appointment-window/lead-day rules; handle a conflict
+or validation failure by refreshing the relevant config and slots.
+
+### 4.5 `POST /web/imsa/registrations`
+
+Website key + **`Idempotency-Key: <UUID>`**. With no files, send JSON. HTTP 201
+returns the receipt. This complete example books a package for oneself:
+
+```json
+{
+  "emailVerificationId": "c18d72bf-d94d-4a93-a005-23f20b842aca",
+  "booker": {
+    "fullName": "Example Booker",
+    "email": "booker@example.test",
+    "phoneNumber": "+2348030000000"
+  },
+  "applicationType": "self",
+  "dependentRelationship": null,
+  "relationship": "single",
+  "femaleYearOfBirth": null,
+  "patient": {
+    "fullName": "Example Booker",
+    "yearOfBirth": 2002,
+    "gender": "female",
+    "genotype": "AS",
+    "genotypeOther": null,
+    "labResultsStatus": "tested",
+    "priorIvf": false,
+    "childrenStatus": null
+  },
+  "partner": null,
+  "location": {
+    "countryCode": "NG",
+    "region": "Lagos",
+    "city": "Lagos",
+    "addressLine": "10 Example Street",
+    "postalCode": null
+  },
+  "booking": {
+    "purchaseType": "full_package",
+    "preferredDate": "2026-12-10",
+    "preferredTime": "10:00",
+    "eggSource": "own",
+    "includeMedication": true,
+    "cycles": 3,
+    "pricingRevision": 7
+  },
+  "consents": {
+    "healthDataProcessing": true,
+    "referralSharing": true,
+    "authorityToBook": true,
+    "version": "imsa-v1"
+  },
+  "preparation": null
+}
+```
+
+For a virtual consultation, replace **only** the `booking` object with:
+
+```json
+{
+  "purchaseType": "virtual_consultation",
+  "slotId": "507f1f77bcf86cd799439012"
+}
+```
+
+For a dependent, use `applicationType: "dependent"`, add a non-null
+`dependentRelationship`, and keep the patient as the person receiving care.
+The booker still owns verification/payment and receives the emails.
+
+#### Submission fields
+
+| Field | Required? | Meaning / accepted value |
+|---|---|---|
+| `emailVerificationId` | Yes | UUID verified for `booker.email` within its 15-minute proof window. |
+| `applicationType` | Yes | `self` or `dependent`. |
+| `dependentRelationship` | For a dependent | `parent`, `guardian` or `other`. Optional/null for self; omitted becomes null. |
+| `relationship` | No | `single`, `married`, `engaged`, `planning_to_marry`, `other`, or null. Omitted becomes null. |
+| `booker` | Yes | The verified contact/payer object below. |
+| `patient` | Yes | The person receiving care; their optional gender/year participates in the pricing precedence above. |
+| `femaleYearOfBirth` | No | Explicit female birth year; highest-priority pricing input. Positive integer no later than the current WAT year, or null. |
+| `partner` | No | Optional second-person object. Omitted becomes null; partial details are accepted. |
+| `location` | Yes | Contact/address context, defined below. |
+| `booking` | Yes | Exactly one purchase-specific object from the table below. |
+| `consents` | Yes | Required true values and the current consent version. |
+| `preparation` | No | Optional sample-preparation choices, or null. Omitted becomes null. |
+
+| Booker field | Required? | Meaning / validation |
+|---|---|---|
+| `fullName` | Yes | Contact name, trimmed, 3–150 characters. |
+| `email` | Yes | Verified booker email, trimmed/lowercased, max 254 characters. |
+| `phoneNumber` | Yes | Valid international WhatsApp contact number, e.g. `+2348030000000`, normalized to international format. Not proof of phone ownership. |
+
+| Main patient field | Required? | Meaning / validation |
+|---|---|---|
+| `fullName` | Yes | Patient's name, trimmed, 3–150 characters. |
+| `yearOfBirth` | No | Positive integer no later than the current WAT year, or null. Do not send `dateOfBirth`. |
+| `gender` | No | `male`, `female`, or null. |
+| `genotype` | Yes | Reported `AA`, `AS`, `AC`, `SS`, `SC`, `CC`, `unknown` or `other`. This is not a clinical assessment. |
+| `genotypeOther` | If genotype is `other` | Trimmed explanation, 1–150 characters. Must be absent/null for other genotype choices. |
+| `labResultsStatus` | No | `tested`, `not_tested`, `not_sure`, or null. |
+| `priorIvf` | No | Boolean or null; do not send `"yes"`/`"no"` strings. |
+| `childrenStatus` | No | Trimmed description, 1–100 characters, or null. |
+
+| Partner field | Required? | Meaning / validation |
+|---|---|---|
+| `fullName` | No | Trimmed 1–150 characters or null. |
+| `yearOfBirth` | No | Same optional birth-year validation as the patient. |
+| `gender` | No | `male`, `female`, or null. |
+| `email` | No | Valid trimmed/lowercased email, max 254, or null. It is not verified by booker OTP. |
+| `phoneNumber` | No | Valid international number or null. It is not used to link an existing user. |
+| `genotype` | No | Same reported genotype choices as the patient, or null. |
+| `genotypeOther` | If partner genotype is `other` | Same detail rule as patient. |
+
+Optional gender/birth-year fields may be omitted or null. Other omitted optional
+person fields become null. No full DOB is accepted. Existing account phone details are not replaced by submitted contact
+numbers. Booking does not create app login credentials or accept general app terms.
+
+| Location field | Required? | Meaning / validation |
+|---|---|---|
+| `countryCode` | Yes | Two uppercase country-code letters, e.g. `NG`. |
+| `region` | Yes | State/region, trimmed, 1–150 characters. |
+| `city` | Yes | City, trimmed, 1–150 characters. |
+| `addressLine` | Yes | Address, trimmed, 1–300 characters. |
+| `postalCode` | No | Trimmed 1–32 characters, or null. |
+
+| Booking purchase | Required fields | Meaning |
+|---|---|---|
+| `virtual_consultation` | `purchaseType`, `slotId` | Choose one available published slot ID. No preferred date/time or component list is accepted in this object. |
+| `full_package` | `purchaseType`, `preferredDate`, `preferredTime`, and pricing choices described below | WAT preference (`YYYY-MM-DD`, `HH:mm`), subject to date window/lead days/excluded weekdays and future-time checks. No slot ID is accepted. |
+
+| Full-package pricing field | Required? | Meaning / behavior |
+|---|---|---|
+| `eggSource` | Required when `config.eggOptions` is nonempty; otherwise omit | Configured ID: `own`, `known`, or `unknown`. Backend adds its price per cycle. |
+| `includeMedication` | Optional; recommended to send explicitly | Boolean. `true` adds the selected age package's medication price per cycle; rejected if no price is configured. Omission defaults to `false`. |
+| `cycles` | Optional; recommended to send explicitly | Integer count present in `config.cycleDiscounts`, 1–3. Omission defaults to 1. |
+| `pricingRevision` | Send the integer from the config used for the preview | A changed revision returns 409 so the client can reload, reprice and request confirmation. Configured egg options require a current revision. |
+
+The backend selects the age package from the submitted demographics and current
+settings. Do not send `packageId`, `amountMinor`, procedure totals or discount
+amounts. It calculates `(procedure lines + selected egg + included medication) ×
+cycles − configured discount`, saves the result, and returns the saved receipt.
+When egg options are configured, send all four pricing fields explicitly. In
+configurations without egg pricing, omit `eggSource`; still send the medication
+choice, cycle count and revision explicitly.
+
+| Consent field | Required value | Meaning |
+|---|---|---|
+| `healthDataProcessing` | `true` | Patient health-data processing consent. |
+| `referralSharing` | `true` | Consent for referral sharing. |
+| `authorityToBook` | `true` | Booker confirms authority to submit for the patient. |
+| `version` | Current `config.consentVersion` | Nonempty string up to 100 characters. Mismatch returns 409 and requires reviewing current consent copy. |
+
+| Preparation field, when object supplied | Required? | Accepted values |
+|---|---|---|
+| `familySample` | Yes | `child`, `other_relative`, `none`, `not_sure`. |
+| `collectionMethod` | Yes | `lab`, `kit`, `visit`. |
+
+Do not send client-calculated amounts, a selected package ID, `procedureCodes`,
+`counsellingMode`, or `in_person` in a new booking. The server selects the complete
+age package. All object fields listed above are case-sensitive.
+
+#### Optional multipart reports
+
+Instead of a JSON body, send `multipart/form-data` with these parts:
+
+| Part | Type | Limit / meaning |
+|---|---|---|
+| `registration` | Text containing the full JSON object above | Exactly one text field, at most 32 KiB. |
+| `patientReport` | File, optional | At most one main-patient report, maximum 20 MiB. |
+| `partnerReport` | File, optional | At most one partner report, maximum 20 MiB. Requires a non-null `partner` object. |
+
+Supported types: PDF (`.pdf`), JPEG (`.jpg`, `.jpeg`), PNG (`.png`), GIF (`.gif`),
+WebP (`.webp`), HEIC/HEIF (`.heic`, `.heif`). Declared MIME, extension and actual file
+content must match. Files must be nonempty. Basic signature/structure/dimension
+checks always apply. Optional operator-enabled antivirus rejects infected files;
+when enabled, unavailable/stale scanning returns 503. These basic checks do not
+certify a file as malware-free. Reports are private admin downloads, never public URLs.
+
+Example: save the JSON request as `registration.json`, then run from a trusted
+server environment with the API origin/key supplied by the operator:
+
+```sh
+curl -X POST "$CORE_BASE_URL/web/imsa/registrations" \
+  -H "x-web-api-key: $WEB_API_KEY" \
+  -H "Idempotency-Key: 8d990685-f0d3-4c4d-a885-e266034179f3" \
+  -F 'registration=<registration.json' \
+  -F 'patientReport=@report.pdf;type=application/pdf'
+```
+
+Let the HTTP library set the multipart boundary; do not hard-code a multipart
+Content-Type header. Keep ordinary JSON submissions below the server's 100 KiB
+JSON-body limit. A busy upload worker returns 429; file-size/type/part errors
+normally return 422. Storage or enabled-scanner outages return 503. If uploads
+become unavailable, explain the issue and let the applicant deliberately submit
+without reports; do not silently discard files.
+
+#### Registration receipt and retry rules
+
+HTTP 201 response:
+
+```json
+{
+  "success": true,
+  "message": "Registration received",
+  "data": {
+    "registrationId": "507f1f77bcf86cd799439011",
+    "reference": "IMSA-ABC123DEF456",
+    "status": "received",
+    "createdAt": "2026-11-09T12:00:00.000Z",
+    "continuationToken": "<continuation-token>",
+    "pricing": {
+      "amountMinor": 3187500000,
+      "currency": "NGN",
+      "packageItems": [
+        {
+          "id": "genotype",
+          "name": "Genotype test",
+          "priceMinor": 50000000
+        },
+        {
+          "id": "pgt-m",
+          "name": "PGT-M",
+          "priceMinor": 480000000
+        },
+        {
+          "id": "transfer",
+          "name": "Frozen embryo transfer",
+          "priceMinor": 100000000
+        },
+        {
+          "id": "coordination",
+          "name": "Care and coordination",
+          "priceMinor": 70000000
+        },
+        {
+          "id": "option-eggs",
+          "name": "Own eggs",
+          "priceMinor": 350000000
+        },
+        {
+          "id": "option-medication",
+          "name": "Medication",
+          "priceMinor": 200000000
+        }
+      ],
+      "packageSelection": {
+        "id": "ages-18-25",
+        "name": "Ages 18–25",
+        "minAge": 18,
+        "maxAge": 25,
+        "pricingAge": 24,
+        "pricingSource": "patient",
+        "pricingDate": "2026-11-09",
+        "purchaseOptions": {
+          "eggSource": "own",
+          "eggName": "Own eggs",
+          "eggPriceMinor": 350000000,
+          "includeMedication": true,
+          "medicationPriceMinor": 200000000,
+          "cycles": 3,
+          "discountBps": 1500,
+          "perCycleMinor": 1250000000,
+          "subtotalMinor": 3750000000,
+          "discountMinor": 562500000
+        }
+      }
+    }
+  }
+}
+```
+
+| Receipt field | Meaning |
+|---|---|
+| `registrationId` | ID for subsequent API paths. |
+| `reference` | Registration support/recovery reference; display and preserve it. |
+| `status` | `received` means intake saved; it does not mean paid or appointment confirmed. |
+| `createdAt` | UTC creation timestamp. |
+| `continuationToken` | Seven-day bearer access for this registration; keep private. |
+| `pricing` | Saved charge and selected package. See the table below. |
+
+| `pricing` field | Meaning |
+|---|---|
+| `amountMinor` | Actual saved amount due, in minor NGN. |
+| `currency` | `NGN`. |
+| `packageItems` | Saved package procedure lines, or `[]` for consultations. |
+| `packageSelection` | Saved package identity/range/pricing age/date; null for consultation or historical package without metadata. |
+| `packageSelection.id` / `name` | Selected package ID and name at booking. |
+| `packageSelection.minAge` / `maxAge` | Selected age band; both null for default fallback. |
+| `packageSelection.pricingAge` | WAT submission year minus the selected birth year; null when no applicable year is supplied. |
+| `packageSelection.pricingSource` | `female_year_of_birth`, `patient`, `partner`, or `default`. Null/absent on records saved before this field was introduced; never reconstruct it. |
+| `packageSelection.pricingDate` | Submission day in WAT (`YYYY-MM-DD`), never the appointment or payment date. |
+| `packageSelection.purchaseOptions` | Immutable choices and calculations for configured purchases; null/absent on legacy bookings. Contains egg and medication choices/prices, cycle count, discount basis points, per-cycle amount, subtotal and discount. |
+
+For a configured purchase, `packageItems` contains the selected procedure lines
+plus the selected egg and medication lines (`option-eggs` and, when included,
+`option-medication`), each at its **per-cycle** price. Their sum is
+`purchaseOptions.perCycleMinor`; multiplying by `cycles` gives `subtotalMinor`;
+`discountMinor` is deducted once. `pricing.amountMinor` is the saved final total.
+For example, a ₦7m base, ₦3.5m own-egg option and ₦3m medication selection total
+₦34.425m for three cycles after a 15% discount. Always use this saved data when
+resuming a booking; do not reprice from current config.
+
+For a package with no applicable birth year, the snapshot still identifies the
+selected default. Example `pricing` object (illustrative default price):
+
+```json
+{
+  "amountMinor": 750000000,
+  "currency": "NGN",
+  "packageItems": [
+    {
+      "id": "procedure",
+      "name": "Procedure",
+      "priceMinor": 750000000
+    }
+  ],
+  "packageSelection": {
+    "id": "full-package",
+    "name": "Full package",
+    "minAge": null,
+    "maxAge": null,
+    "pricingAge": null,
+    "pricingSource": "default",
+    "pricingDate": "2026-11-09"
+  }
+}
+```
+
+Generate one UUID idempotency key for each logical submission. If the network
+response is lost, retry the same JSON/file content and filenames using the same key. The backend
+returns the same registration and saved price; it does not create a second invoice.
+Reusing the key with different data returns 409. Preserve fresh verified email
+proof for retries; if proof expired, reverify the same email and reuse the logical
+submission key, or recover the saved booking. Do not generate a new key simply
+because a successful response was lost.
+
+### 4.6 `POST /web/imsa/registrations/access`
+
+Website key + JSON. Use a **freshly verified booker email** and the registration
+reference. No old continuation token is required. Request:
+
+```json
+{
+  "reference": "IMSA-ABC123DEF456",
+  "email": "booker@example.test",
+  "emailVerificationId": "c18d72bf-d94d-4a93-a005-23f20b842aca"
+}
+```
+
+HTTP 200 returns the same receipt shape, with a fresh token and original pricing.
+The compact example below shows a historical one-cycle snapshot; a configured
+purchase repeats its saved choice details and per-cycle lines as shown in §4.5.
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "registrationId": "507f1f77bcf86cd799439011",
+    "reference": "IMSA-ABC123DEF456",
+    "status": "received",
+    "createdAt": "2026-11-09T12:00:00.000Z",
+    "continuationToken": "<continuation-token>",
+    "pricing": {
+      "amountMinor": 600000000,
+      "currency": "NGN",
+      "packageItems": [
+        {
+          "id": "full-package",
+          "name": "Full package",
+          "priceMinor": 600000000
+        }
+      ],
+      "packageSelection": {
+        "id": "ages-18-25",
+        "name": "Ages 18–25",
+        "minAge": 18,
+        "maxAge": 25,
+        "pricingAge": 24,
+        "pricingSource": "patient",
+        "pricingDate": "2026-11-09"
+      }
+    }
+  }
+}
+```
+
+A missing/mismatched booking/email returns 404; unverified/expired email proof
+returns 422. Never use an invoice ID or provider payment reference in `reference`.
+
+### 4.7 `POST /web/imsa/registrations/:registrationId/payment`
+
+Website key + this registration's bearer token. No request body is required;
+amount, currency, purchase type and contact come from the saved registration.
+Creates or reuses a Vendy hosted checkout. HTTP 200 response. The example's
+compact `pricing` object uses a historical one-cycle snapshot;
+configured purchases return the expanded saved snapshot from §4.5.
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "invoiceId": "INV-1126-ABC123DEF0",
+    "pricing": {
+      "amountMinor": 600000000,
+      "currency": "NGN",
+      "packageItems": [
+        {
+          "id": "full-package",
+          "name": "Full package",
+          "priceMinor": 600000000
+        }
+      ],
+      "packageSelection": {
+        "id": "ages-18-25",
+        "name": "Ages 18–25",
+        "minAge": 18,
+        "maxAge": 25,
+        "pricingAge": 24,
+        "pricingSource": "patient",
+        "pricingDate": "2026-11-09"
+      }
+    },
+    "paymentStatus": "pending",
+    "appointmentStatus": "awaiting_payment",
+    "purchaseType": "full_package",
+    "reconciliationRequired": false,
+    "slotId": null,
+    "holdExpiresAt": null,
+    "confirmedFor": null,
+    "preferredAt": "2026-12-10T09:00:00.000Z",
+    "timeZone": "Africa/Lagos",
+    "amountMinor": 600000000,
+    "currency": "NGN",
+    "paymentUrl": "https://pay.example.test/checkout",
+    "reference": "AWD-IMSA-2c60381f-6e83-4567-9d4f-ae12d2660011"
+  }
+}
+```
+
+Open `paymentUrl` only when returned. An already paid booking can return status
+without a payment URL; do not treat absent URL as permission to create a second
+booking. `reference` here identifies the provider payment attempt, not the human
+registration reference. Consultation responses also carry their slot/hold fields.
+See §4.8 for every shared response field.
+
+Checkout uses only the saved invoice price. Retries reuse an active provider
+attempt and consultation hold; they do not extend the hold. A locally expired
+attempt with an unknown provider outcome cannot silently create another charge.
+The server may return a conflict or request reconciliation. Retry the scoped IMSA
+endpoint after a transient in-progress conflict; do not bypass it using a generic
+invoice payment endpoint. A provider-confirmed terminal failure can permit another
+attempt. `reconciliationRequired=true` means stop payment prompts and refer to staff.
+
+### 4.8 `GET /web/imsa/registrations/:registrationId/payment-status`
+
+Website key + booking bearer token. No body. Returns HTTP 200 and does not initiate
+a payment. This is the status payload before the example package is paid. The
+example's compact `pricing` object uses a historical one-cycle snapshot;
+configured purchases return the expanded saved snapshot from §4.5.
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "invoiceId": "INV-1126-ABC123DEF0",
+    "pricing": {
+      "amountMinor": 600000000,
+      "currency": "NGN",
+      "packageItems": [
+        {
+          "id": "full-package",
+          "name": "Full package",
+          "priceMinor": 600000000
+        }
+      ],
+      "packageSelection": {
+        "id": "ages-18-25",
+        "name": "Ages 18–25",
+        "minAge": 18,
+        "maxAge": 25,
+        "pricingAge": 24,
+        "pricingSource": "patient",
+        "pricingDate": "2026-11-09"
+      }
+    },
+    "paymentStatus": "pending",
+    "appointmentStatus": "awaiting_payment",
+    "purchaseType": "full_package",
+    "reconciliationRequired": false,
+    "slotId": null,
+    "holdExpiresAt": null,
+    "confirmedFor": null,
+    "preferredAt": "2026-12-10T09:00:00.000Z",
+    "timeZone": "Africa/Lagos",
+    "amountMinor": 600000000,
+    "currency": "NGN"
+  }
+}
+```
+
+| Payment/status field | Meaning / frontend behavior |
+|---|---|
+| `invoiceId` | Saved invoice identifier; no client amount override is accepted. |
+| `pricing` | Same stored structure as the receipt; safe to use when resuming a booking. |
+| `amountMinor` / `currency` | Saved charge; agree with `pricing.amountMinor`/`currency`. |
+| `purchaseType` | `virtual_consultation`, `full_package`, or historical `legacy_consultation`. |
+| `paymentStatus` | `pending` or `paid`; only `paid` confirms backend-verified payment. |
+| `appointmentStatus` | Appointment state in the table below. Payment and appointment state are distinct. |
+| `reconciliationRequired` | True means staff are resolving a payment mismatch/exception. Stop payment retries/prompts even if financial state still says pending. |
+| `slotId` | Current consultation slot ID, or null when inapplicable. |
+| `holdExpiresAt` | UTC end of an active, unconfirmed consultation hold owned by this registration; otherwise null. Use the returned timestamp for countdown. |
+| `preferredAt` | Preferred appointment instant in UTC; nullable for compatibility. Render in WAT. A preference is not confirmation. |
+| `confirmedFor` | Confirmed appointment UTC timestamp, or null. |
+| `timeZone` | `Africa/Lagos` for appointment display. |
+| `paymentUrl` | Optional hosted checkout URL, returned by the payment POST when usable; not a guaranteed status-GET field. |
+| `reference` | Optional provider attempt reference from checkout; not the registration reference. |
+
+| `appointmentStatus` | Meaning | Website action |
+|---|---|---|
+| `awaiting_payment` | Payment is not verified. | Offer/resume checkout only when reconciliation is not required. |
+| `confirmed` | Appointment has a confirmed time. | Display `confirmedFor`; still read `paymentStatus` independently. |
+| `awaiting_confirmation` | Paid package awaiting staff scheduling. | Show paid and awaiting care-team confirmation; no second charge. |
+| `scheduling_required` | Paid consultation did not acquire its slot. | Offer a replacement available slot through §4.9; no second charge. |
+| `awaiting_scheduling` | Historical consultation preference awaiting staff action. | Direct to care team; preserve historical financial behavior. |
+
+Poll after checkout returns; a redirect is not payment evidence. Use a bounded
+poll/backoff policy (for example 5, 10, then 30 seconds) and a manual refresh or
+resume option instead of polling forever. This is a client recommendation, not an
+API expiry guarantee. Do not initiate new payments as a polling mechanism.
+
+### 4.9 `PUT /web/imsa/registrations/:registrationId/slot`
+
+Website key + booking bearer token + JSON. This is for an already **paid virtual
+consultation**, including replacement/rescheduling without a new payment. Request:
+
+```json
+{
+  "slotId": "507f1f77bcf86cd799439012"
+}
+```
+
+HTTP 200 returns the complete payment/status shape from §4.8, normally with
+`paymentStatus=paid`, `appointmentStatus=confirmed` and non-null `confirmedFor`.
+A package, unpaid consultation or unavailable slot returns 409. Refresh slots
+and let the applicant choose again. The operation does not collect more money.
+
+## 5. Admin endpoint reference
+
+### 5.1 Authentication and permissions
+
+Every `/admin-api/imsa/*` request requires **both** `x-api-key: <admin-server-key>`
+and `Authorization: Bearer <admin-token>`. Obtain the admin token with:
+
+```http
+POST /admin-api/login
+x-api-key: <admin-server-key>
+Content-Type: application/json
+```
+
+```json
+{
+  "email": "operator@example.test",
+  "password": "<operator-password>"
+}
+```
+
+HTTP 200 uses the standard envelope with `message: "Login successful"`.
+`data.token` is the bearer token and `data.admin` is the operator profile, including
+roles/current permissions and excluding the password hash. Save the token using
+the admin application's established session mechanism. An inactive account, expired
+token or mandatory password-change requirement returns 401; complete the operator
+account setup/re-login flow rather than repeatedly retrying an IMSA request.
+Login is limited to five attempts per five minutes.
+
+| Permission | Allows | Does not imply |
+|---|---|---|
+| `paymentSettings` | Read/update IMSA configuration, package prices and staff recipients. | Clinical lists, reports, or appointment management. |
+| `imsaManagement` | Slots, appointment confirmation, summary, payment exception and access-audit lists. | Clinical registration detail or financial setting edits. |
+| `imsaClinicalRead` | Registration list/detail and private reports. | Price changes or slot/appointment writes. |
+
+`imsa_operator` grants management and clinical read. `superadmin` grants both and
+financial settings. Ordinary `admin`/`userManagement` does not grant clinical read.
+Permissions are derived from the operator's current roles on each request.
+Clinical list/detail/report requests persist an audit event before disclosure;
+audit-write failure blocks the data response. An operator may need multiple
+capabilities to complete a workflow (e.g. clinical detail plus appointment write).
+
+### 5.2 `GET /admin-api/imsa/settings`
+
+Required permission: `paymentSettings`. No body. HTTP 200 `data` is the full config
+object from §2.1 **plus** `staffNotificationEmails` and `revision`. It includes derived fields and
+per-package `totalMinor`, all of which are explained in the config table.
+
+| Admin-only field | Meaning | Use |
+| --- | --- | --- |
+| `revision` | Nonnegative integer version of the saved settings. | Keep it with the draft and send it as `expectedRevision` on PUT. Never invent or increment it in the client. |
+| `staffNotificationEmails` | Normalized operational alert recipients. | Edit as explained below; omitted from public config. |
+
+Example response `data.staffNotificationEmails`:
+
+```json
+[
+  "operations@example.test",
+  "coordinator@example.test"
+]
+```
+
+These addresses never appear in the public web config. Add a multi-address editor
+to the admin UI. At least one valid recipient is required before enabling intake.
+
+### 5.3 `PUT /admin-api/imsa/settings`
+
+Required permission: `paymentSettings`; JSON content type. Replaces the editable
+settings object. Include required integer `expectedRevision` from the GET response's `revision`. **Do not PUT the entire GET response**: remove `ready`,
+`reportsAvailable`, `timeZone`, `revision`, `pricingRevision`, `packageItems`,
+`fullPackageFeeMinor`, and each package's `totalMinor`. Supply every required
+field from §2.1; omitted optional
+fields take their defaults and are not preserved as a partial patch.
+
+Complete request example (illustrative prices, dates and operator address).
+Include all configured pricing fields in every full-replacement PUT. Omitting
+`eggOptions` resets it to legacy empty pricing; omitting `cycleDiscounts` resets
+it to one undiscounted cycle. Send `medicationPriceMinor: null` explicitly when a
+package has no medication price.
+
+```json
+{
+  "expectedRevision": 0,
+  "enabled": true,
+  "startDate": "2026-12-01",
+  "endDate": "2027-02-28",
+  "minLeadDays": 2,
+  "excludedWeekdays": [
+    0
+  ],
+  "virtualFeeMinor": 5000000,
+  "inPersonFeeMinor": 0,
+  "packages": [
+    {
+      "id": "full-package",
+      "name": "Full package",
+      "minAge": null,
+      "maxAge": null,
+      "medicationPriceMinor": null,
+      "items": [
+        {
+          "id": "full-package",
+          "name": "Full package",
+          "priceMinor": 750000000
+        }
+      ]
+    },
+    {
+      "id": "ages-18-25",
+      "name": "Ages 18–25",
+      "minAge": 18,
+      "maxAge": 25,
+      "medicationPriceMinor": 200000000,
+      "items": [
+        {
+          "id": "genotype",
+          "name": "Genotype test",
+          "priceMinor": 50000000
+        },
+        {
+          "id": "pgt-m",
+          "name": "PGT-M",
+          "priceMinor": 480000000
+        },
+        {
+          "id": "transfer",
+          "name": "Frozen embryo transfer",
+          "priceMinor": 100000000
+        },
+        {
+          "id": "coordination",
+          "name": "Care and coordination",
+          "priceMinor": 70000000
+        }
+      ]
+    }
+  ],
+  "eggOptions": [
+    { "id": "own", "name": "Own eggs", "priceMinor": 350000000 },
+    { "id": "known", "name": "Donor eggs (known recipient)", "priceMinor": 345000000 },
+    { "id": "unknown", "name": "Donor eggs (unknown recipient)", "priceMinor": 375000000 }
+  ],
+  "cycleDiscounts": [
+    { "cycles": 1, "discountBps": 0 },
+    { "cycles": 2, "discountBps": 1000 },
+    { "cycles": 3, "discountBps": 1500 }
+  ],
+  "defaultPackageId": "full-package",
+  "packageEnabled": true,
+  "slotMinutes": 30,
+  "holdMinutes": 15,
+  "consentVersion": "imsa-v1",
+  "reminderAfterHours": 24,
+  "staffNotificationEmails": [
+    "operations@example.test"
+  ]
+}
+```
+
+HTTP 200 returns the same full admin-settings shape as GET, including computed
+totals, normalized recipients and an incremented `revision`. Replace the saved
+baseline/display with this confirmed response, rather than assuming submitted
+values were saved. Revision matching and replacement are one atomic write.
+A stale `expectedRevision` returns **409 `CONFLICT`** without changing settings.
+Fetch the current settings, keep the unsaved draft for review, and require an
+explicit decision before discarding it. Do not automatically retry the PUT with
+a newer revision: that would overwrite the other operator's changes. Missing or
+invalid revisions return 422. `revision` is omitted from public web config. Invalid dates, package IDs, overlapping
+age bands, invalid breakdowns or extra response fields return 422. Enabling intake
+without required deployment configuration or a staff recipient returns 503. Save
+`enabled: false` while setting up an incomplete service.
+
+An empty catalogue is invalid even when packages are disabled; set `packageEnabled`
+to false instead. Existing saved bookings/invoices are never repriced by this PUT.
+The API supplies a consent-version string, not a consent-copy editor or text feed.
+
+Staff messages use the existing automatic sender and contain only the registration
+reference/dashboard link, not names, genotypes or reports. Current recipients are
+read at delivery time. They receive alerts for verified payments (`staff_payment`),
+unresolved amount/currency reconciliation exceptions (`staff_exception`) and paid
+consultations requiring another slot (`staff_scheduling`). Unpaid submissions and
+routine applicant reminders do not send staff alerts. Partial provider failure
+retries the event and can duplicate already delivered emails.
+
+### 5.4 `GET /admin-api/imsa/slots?from=<UTC>&to=<UTC>`
+
+Required permission: `imsaManagement`. Same required query formats and 93-day window
+as §4.4. No body. Optional `status` is one of:
+
+| `status` | Returned slots |
+|---|---|
+| `published` (default) | Not withdrawn (`published: true`), including held/booked/past slots. |
+| `withdrawn` | Withdrawn slots only (`published: false`). |
+| `all` | Both published and withdrawn slots. |
+
+Unknown or repeated status values return 422. Filtering applies in the database
+before the 1,000-slot cap. Starts fall in `[from,to)` and results are sorted by start
+time. For example, append `&status=withdrawn` to inspect withdrawn slots. The public
+endpoint always returns bookable availability, regardless of this admin filter.
+HTTP 200:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "items": [
+      {
+        "slotId": "507f1f77bcf86cd799439012",
+        "doctorEmail": "doctor@example.com",
+        "startsAt": "2026-12-10T09:00:00.000Z",
+        "endsAt": "2026-12-10T09:30:00.000Z",
+        "published": true,
+        "confirmed": false,
+        "holdUntil": "1970-01-01T00:00:00.000Z"
+      }
+    ],
+    "timeZone": "Africa/Lagos"
+  }
+}
+```
+
+| Additional slot field | Meaning |
+|---|---|
+| `doctorEmail` | Assigned doctor email; null for legacy unassigned slots. Admin-only. |
+| `published` | Slot is published in the shared consultation calendar. |
+| `confirmed` | Slot has a confirmed appointment. |
+| `holdUntil` | Hold expiry in UTC. An epoch/past value means no active hold; do not infer a future hold from publication alone. |
+
+The API does not include a slot owner's patient details in this list. Slot ownership
+and conflicts remain enforced by the backend, not by the UI's snapshot.
+
+### 5.5 `POST /admin-api/imsa/slots`
+
+Required permission: `imsaManagement`; JSON. Request:
+
+```json
+{
+  "doctorEmail": "doctor@example.com",
+  "startsAt": "2026-12-10T09:00:00.000Z",
+  "durationMinutes": 30
+}
+```
+
+`doctorEmail` is required: one valid address, trimmed and lowercased, at most 254 characters. It identifies the doctor directly on the slot and does not create an account. `startsAt` is required and must be a future UTC ISO timestamp. Optional
+`durationMinutes` is an integer from 5 to 240; omitting it uses `slotMinutes`.
+The WAT start date must be within settings' date window and not on an excluded
+weekday. Publication itself does not apply the submission lead-day rule; publish
+slots patients can actually book under that rule. Overlapping published slots for the same normalized doctor email are rejected with 409. Different doctors can overlap. Intervals that only touch are allowed. Legacy published slots with null/missing doctor email conservatively block overlaps for every doctor until withdrawn. Publication and overlap checks remain serialized in a Mongo transaction. HTTP 201 response:
+
+```json
+{
+  "success": true,
+  "message": "Created",
+  "data": {
+    "slotId": "507f1f77bcf86cd799439012",
+    "startsAt": "2026-12-10T09:00:00.000Z",
+    "endsAt": "2026-12-10T09:30:00.000Z",
+    "timeZone": "Africa/Lagos"
+  }
+}
+```
+
+There is no slot-edit PUT. Withdraw a free slot and publish the replacement.
+Changing the default duration setting does not resize existing slots.
+
+### 5.6 `DELETE /admin-api/imsa/slots/:slotId`
+
+Required permission: `imsaManagement`. No body. Withdraws a slot so it is no longer
+published. HTTP 200 response:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "withdrawn": true
+  }
+}
+```
+
+A held, confirmed or missing slot returns 409. Do not offer deletion as a way to
+cancel a paid booking; there is no cancellation/refund API in this contract.
+
+#### Bulk withdrawal: `POST /admin-api/imsa/slots/bulk-withdraw`
+
+Required permission: `imsaManagement`; JSON `{ "slotIds": ["507f1f77bcf86cd799439012"] }`.
+Accepts 1–1,000 distinct valid IDs. Malformed input returns 422. HTTP 200 returns:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "outcomes": [
+      { "slotId": "507f1f77bcf86cd799439012", "state": "withdrawn", "reason": "" }
+    ]
+  }
+}
+```
+
+Each outcome is `withdrawn`, `already_withdrawn`, or `failed`. Failed outcomes explain held/confirmed or missing slots. Guards are checked at mutation time, so a slot acquired after UI selection is protected. Successful withdrawals remain if another ID fails. Repeating the request is safe; refresh to reconcile an uncertain response. This is a bounded synchronous operation, not a queue job. “Select all” in admin means all eligible loaded rows for its selected date range, subject to the existing list cap; it does not include unseen database records.
+
+### 5.7 `GET /admin-api/imsa/registrations`
+
+Required permission: `imsaClinicalRead`. No body. Returns paginated clinical/contact
+summaries, so treat the response as private health-related data.
+
+| Query parameter | Default / limit | Meaning |
+|---|---|---|
+| `page` | 1; integer 1–10000 | One-based page number. |
+| `limit` | 25; integer 1–100 | Number of rows requested. |
+| `reference` | Optional, 1–40 trimmed characters | Exact **registration reference**, not a provider reference. |
+| `purchaseType` | Optional | `virtual_consultation`, `full_package`, `legacy_consultation`. |
+| `countryCode` | Optional | Two uppercase letters; filters submitted location. |
+| `startDate` | Optional UTC ISO instant | Inclusive lower bound on **registration creation time**, not preferred appointment date. |
+| `endDate` | Optional UTC ISO instant | Inclusive upper bound on registration creation time; must not precede `startDate`. |
+| `counsellingMode` | Optional | Legacy `virtual`/`in_person` filter. New packages use stored mode `none`; use `purchaseType` for new product filters. |
+| `procedureCode` | Optional | Legacy `geno`, `ivf`, `meds`, `pgt`, `fet` interest filter. New package procedure slugs are not this filter. |
+| `appointmentStatus` | Optional; `confirmed` | Calendar mode: paid virtual consultations with a matching current confirmed, published slot. Requires both `imsaClinicalRead` and `imsaManagement`. |
+| `appointmentFrom` / `appointmentTo` | Required in calendar mode; UTC ISO instants | Inclusive start/exclusive end on confirmed appointment time, positive range up to 31 days. Both bounds and `appointmentStatus=confirmed` must be supplied together. |
+| `doctorEmail` | Optional in calendar mode | Trimmed, normalized email; filter by the currently assigned slot's doctor before pagination. |
+
+Calendar example: `/admin-api/imsa/registrations?appointmentStatus=confirmed&appointmentFrom=2030-12-01T23:00:00Z&appointmentTo=2030-12-08T23:00:00Z&limit=100`.
+This selects the WAT week starting December 2, 2030, independently of when each
+registration was created. Calendar rows add `appointment: {slotId, doctorEmail,
+startsAt, endsAt}` (UTC instants; nullable doctor email for unassigned legacy slots).
+Free slots, temporary holds, unpaid bookings and superseded slot assignments are
+excluded before counting/pagination. Rows sort by appointment start and registration
+ID ascending. Existing list mode retains creation-time sorting, date filters and
+permissions. Other supplied registration filters are intersected with calendar filters;
+`purchaseType` must be absent or `virtual_consultation` in calendar mode.
+
+Use existing pagination to load every page needed for the displayed calendar. The
+admin bounds its view at 1,000 bookings and explicitly warns when more exist; the
+API retains the existing 100-row page limit and exact filtered count. No separate
+consultations endpoint or meeting-link workflow is introduced.
+
+Example: `/admin-api/imsa/registrations?page=1&limit=25&purchaseType=full_package`.
+HTTP 200 response:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "items": [
+      {
+        "registrationId": "507f1f77bcf86cd799439011",
+        "reference": "IMSA-ABC123DEF456",
+        "bookerName": "Example Booker",
+        "email": "booker@example.test",
+        "phoneNumber": "+2348030000000",
+        "patientName": "Example Booker",
+        "countryCode": "NG",
+        "purchaseType": "full_package",
+        "counsellingMode": "none",
+        "procedureCodes": [],
+        "preferredDate": "2026-12-10",
+        "preferredTime": "10:00",
+        "timeZone": "Africa/Lagos",
+        "amountMinor": 600000000,
+        "paidAt": null,
+        "confirmedFor": null,
+        "createdAt": "2026-11-09T12:00:00.000Z"
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 25,
+      "total": 1,
+      "totalPages": 1,
+      "hasNextPage": false
+    }
+  }
+}
+```
+
+| List-row field(s) | Meaning |
+|---|---|
+| `registrationId`, `reference` | Opaque booking ID and human registration reference. |
+| `bookerName`, `email`, `phoneNumber` | Submitted booker contact, not the patient's contact or verified phone identity. |
+| `patientName`, `countryCode` | Main patient's name and submitted location country. |
+| `purchaseType` | Product purchased; historical records use `legacy_consultation`. |
+| `counsellingMode`, `procedureCodes` | Stored compatibility fields. New packages have `none`/`[]`; new consultation mode is `virtual`. |
+| `preferredDate`, `preferredTime`, `timeZone` | Saved preference in WAT. Consultations derive these from the selected slot. |
+| `amountMinor` | Saved registration fee in minor NGN. |
+| `paidAt` | UTC payment-fulfilment timestamp, or null. |
+| `confirmedFor` | Confirmed appointment UTC instant, or null. |
+| `createdAt` | Registration creation UTC instant. |
+
+Rows are ordered newest first by creation time and ID. `pagination.total` counts
+all matching registrations, not just the current array. `totalPages` and
+`hasNextPage` let the UI decide whether another page exists. Empty results use
+`items: []`, `total: 0`, `totalPages: 0`, `hasNextPage: false`.
+
+### 5.8 `PUT /admin-api/imsa/registrations/:registrationId/appointment`
+
+Required permission: `imsaManagement`; JSON. Read the current registration detail
+first to obtain its `appointmentRevision`. Package request:
+
+```json
+{
+  "date": "2026-12-10",
+  "time": "10:00",
+  "expectedRevision": 0
+}
+```
+
+Consultation request (the exact selected doctor slot):
+
+```json
+{
+  "slotId": "507f1f77bcf86cd799439012",
+  "expectedRevision": 0
+}
+```
+
+`date` and `time` are future **WAT** package appointment day/time. `expectedRevision` is a
+nonnegative integer from the latest detail read; it prevents overwriting another
+coordinator's change. HTTP 200 response:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "confirmedFor": "2026-12-10T09:00:00.000Z",
+    "timeZone": "Africa/Lagos",
+    "appointmentRevision": 1
+  }
+}
+```
+
+For a paid package, staff confirm the supplied future time directly; the package
+does not consume a consultation slot. Administrative confirmation is not another
+public preference submission: it is not restricted by the intake preference window.
+For a consultation, submit `{ "slotId": "507f1f77bcf86cd799439012", "expectedRevision": 0 }`. The ID must identify a published available/owned future slot and the registration must be paid. Date/time lookup is not accepted for consultations, because several doctors can share a start time. Package registrations reject slot-ID bodies. Confirming/rescheduling increments the revision
+and queues an applicant appointment email. The assignment transaction also creates revision-specific doctor notification outbox events: confirmation to the assigned doctor, an old/new-time update for the same doctor, or removal for the previous doctor and confirmation for the new doctor. Recipient and appointment snapshots survive reassignment. Superseded doctor confirmations/updates are skipped; removal notices retain the previous assignment. Legacy unassigned slots have no doctor recipient. Delivery retries are at least once, so provider-acceptance crashes can duplicate a message. An unpaid booking, occupied slot or stale
+revision returns 409; refresh detail/availability before trying again. This endpoint
+does not record attendance, treatment eligibility, cancellation or refunds.
+
+### 5.9 `GET /admin-api/imsa/registrations/:registrationId`
+
+Required permission: `imsaClinicalRead`. No body. HTTP 200 returns `registration`
+and `emails`. The example uses a historical one-cycle snapshot; for new configured
+purchase choices, `packageSelection.purchaseOptions` and the selected per-cycle
+lines follow §4.5. Complete example shape:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "registration": {
+      "registrationId": "507f1f77bcf86cd799439011",
+      "reference": "IMSA-ABC123DEF456",
+      "bookerUserId": "507f1f77bcf86cd799439013",
+      "invoiceId": "INV-1126-ABC123DEF0",
+      "submission": {
+        "booker": {
+          "fullName": "Example Booker",
+          "email": "booker@example.test",
+          "phoneNumber": "+2348030000000"
+        },
+        "applicationType": "self",
+        "dependentRelationship": null,
+        "relationship": "single",
+        "femaleYearOfBirth": null,
+        "patient": {
+          "fullName": "Example Booker",
+          "yearOfBirth": 2002,
+          "gender": "female",
+          "genotype": "AS",
+          "genotypeOther": null,
+          "labResultsStatus": "tested",
+          "priorIvf": false,
+          "childrenStatus": null,
+          "dateOfBirth": null
+        },
+        "partner": null,
+        "location": {
+          "countryCode": "NG",
+          "region": "Lagos",
+          "city": "Lagos",
+          "addressLine": "10 Example Street",
+          "postalCode": null
+        },
+        "booking": {
+          "counsellingMode": "none",
+          "procedureCodes": [],
+          "preferredDate": "2026-12-10",
+          "preferredTime": "10:00"
+        },
+        "consents": {
+          "healthDataProcessing": true,
+          "referralSharing": true,
+          "authorityToBook": true,
+          "version": "imsa-v1"
+        },
+        "preparation": null
+      },
+      "purchaseType": "full_package",
+      "packageItems": [
+        {
+          "id": "full-package",
+          "name": "Full package",
+          "priceMinor": 600000000
+        }
+      ],
+      "packageSelection": {
+        "id": "ages-18-25",
+        "name": "Ages 18–25",
+        "minAge": 18,
+        "maxAge": 25,
+        "pricingAge": 24,
+        "pricingSource": "patient",
+        "pricingDate": "2026-11-09"
+      },
+      "feeMinor": 600000000,
+      "preferredAt": "2026-12-10T09:00:00.000Z",
+      "timeZone": "Africa/Lagos",
+      "paidAt": null,
+      "confirmedFor": null,
+      "appointmentRevision": 0,
+      "slotId": null,
+      "consentAcceptedAt": "2026-11-09T12:00:00.000Z",
+      "reports": [],
+      "createdAt": "2026-11-09T12:00:00.000Z",
+      "updatedAt": "2026-11-09T12:00:00.000Z"
+    },
+    "emails": [
+      {
+        "id": "imsa.507f1f77bcf86cd799439011.received.0",
+        "kind": "received",
+        "status": "pending",
+        "attempts": 0,
+        "sentAt": null,
+        "dueAt": "2026-11-09T12:00:00.000Z",
+        "lastError": null
+      },
+      {
+        "id": "imsa.507f1f77bcf86cd799439011.reminder.0",
+        "kind": "reminder",
+        "status": "pending",
+        "attempts": 0,
+        "sentAt": null,
+        "dueAt": "2026-11-10T12:00:00.000Z",
+        "lastError": null
+      }
+    ]
+  }
+}
+```
+
+| Detail field | Meaning |
+|---|---|
+| `registration.bookerUserId` | Backend profile used for invoice ownership; does not imply app signup or login credentials. |
+| `registration.submission` | Saved submitted contact/patient/partner/location/consents/preparation. Email proof ID is not returned. Booking is normalized to compatibility `counsellingMode`, `procedureCodes`, and WAT preference fields, not the new submission union. |
+| `registration.submission` demographic fields | Includes optional `femaleYearOfBirth`, `patient.gender`/`yearOfBirth` and `partner.gender`/`yearOfBirth`. Nullable historical DOB remains readable. Missing birth years do not imply age zero; never invent pricing age/source for saved records. |
+| `registration.purchaseType` | Current or historical purchase type. |
+| `registration.packageItems` / `feeMinor` | Saved per-cycle procedure and selected-option lines, plus the final saved fee. Consultation has no package lines. For old snapshots, lines may contain procedures only. |
+| `registration.packageSelection` | Saved ID/name/age bounds/pricing age/day from §4.5; new configured purchases also include immutable `purchaseOptions`. Null for consultations or older packages without this metadata. |
+| `registration.preferredAt` / `confirmedFor` / `paidAt` | Preferred instant, nullable confirmed instant, and nullable payment-fulfilment time. |
+| `registration.slotId` | Exact current consultation slot ID, or null. Use it when identifying the current slot in admin. |
+| `registration.appointmentRevision` | Optimistic concurrency value to send on appointment PUT. |
+| `registration.consentAcceptedAt` | When submitted consents were accepted. |
+| `registration.reports` | Private report metadata. Empty if none; schema below. Storage paths and download tokens are never returned. |
+| `registration.createdAt` / `updatedAt` | UTC record timestamps. |
+| `emails` | Durable applicant/staff notification history for this registration. |
+| `emails[].id` / `kind` | Event identifier and purpose: applicant `received`, `reminder`, `payment`, `appointment`; staff `staff_payment`, `staff_exception`, `staff_scheduling`; doctor `doctor_confirmed`, `doctor_updated`, `doctor_removed`. |
+| `emails[].status` | Delivery state, including `pending`, `sending`, `sent`, `skipped`. Skipped means no longer applicable, not delivery failure. |
+| `emails[].attempts` | Number of claimed delivery attempts. |
+| `emails[].dueAt` / `sentAt` | Next due time and nullable sent time, UTC. |
+| `emails[].lastError` | Nullable bounded failure indication; do not expect provider diagnostics or personal data. |
+
+A report metadata entry has this shape (the `partner` field identifies the owner):
+
+```json
+{
+  "reportId": "a1bb8b88-7814-4583-ae82-8ea203e900f9",
+  "partner": "patient",
+  "fileName": "report.pdf",
+  "contentType": "application/pdf",
+  "sizeBytes": 12345,
+  "uploadedAt": "2026-11-09T12:00:00.000Z"
+}
+```
+
+`partner` is `patient` or `partner`; `sizeBytes` is the stored byte count. Use this
+registration ID plus `reportId` in the download route. A registration ID not found
+returns `IMSA_REGISTRATION_NOT_FOUND` (404).
+
+### 5.10 `GET /admin-api/imsa/registrations/:registrationId/reports/:reportId`
+
+Required permission: `imsaClinicalRead`. No body. Registration ID is 24 hex
+characters and report ID is a UUID. A successful HTTP 200 response contains the
+file bytes with:
+
+```http
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*=UTF-8''report.pdf
+X-Content-Type-Options: nosniff
+Cache-Control: private, no-store
+```
+
+The MIME type/filename vary with the actual report. This success response is
+**not JSON**. Download through the authenticated admin adapter, retaining both
+credential checks and audit. Do not create public/signed report URLs or expose
+storage paths. Missing/foreign report IDs return `IMSA_REPORT_NOT_FOUND` (404).
+A record disappearing or stream/storage failure must be handled as a failed
+download; an audited authorized attempt does not prove completed delivery.
+
+### 5.11 `GET /admin-api/imsa/summary`
+
+Required permission: `imsaManagement`. No body or query filters. HTTP 200:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "items": [
+      {
+        "purchaseType": "full_package",
+        "registrations": 3,
+        "paid": 2,
+        "collectedMinor": 1200000000,
+        "awaitingAppointment": 1,
+        "currency": "NGN"
+      }
+    ]
+  }
+}
+```
+
+| Summary field | Meaning |
+|---|---|
+| `purchaseType` | Group key, including `legacy_consultation` for older records. Only groups present in data are returned. |
+| `registrations` | All registrations in that product group. |
+| `paid` | Registrations whose invoices are marked paid. |
+| `collectedMinor` | Sum of their saved `feeMinor`, in kobo. Not unverified provider responses, net revenue or provider fees. |
+| `awaitingAppointment` | Paid-invoice registrations without a confirmed appointment time. |
+| `currency` | `NGN`. |
+
+Empty system: `items: []`. These counts do not indicate clinical eligibility,
+attendance, refunds or treatment completion.
+
+### 5.12 `GET /admin-api/imsa/exceptions?page=1&limit=25`
+
+Required permission: `imsaManagement`. `page` and `limit` have the same defaults and
+bounds as §5.7. No other query filtering is supported here. HTTP 200:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "items": [
+      {
+        "reference": "AWD-IMSA-2c60381f-6e83-4567-9d4f-ae12d2660011",
+        "invoiceId": "INV-1126-ABC123DEF0",
+        "expectedMinor": 600000000,
+        "actualMinor": 599999900,
+        "expectedCurrency": "NGN",
+        "actualCurrency": "NGN",
+        "createdAt": "2026-11-09T12:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+Returns unresolved payment reconciliation exceptions, oldest first. `reference`
+is the **provider payment attempt** reference. `invoiceId` identifies the invoice;
+`expectedMinor`/`expectedCurrency` are the intended charge and `actualMinor`/
+`actualCurrency` are the verified provider values. Amounts are minor units of their
+respective currencies. `createdAt` is the UTC exception timestamp.
+
+Response is `{items}` without `total`/pagination metadata. Request subsequent pages
+as needed; fewer than `limit` entries indicates no more entries in that snapshot.
+This is a read-only queue, not a mismatch-approval endpoint. Staff investigate with
+existing payment recovery/provider tools. Do not change the booking amount, accept
+a guessed tolerance, expire the payment, or charge again to make an exception go
+away. Correct provider verification clears the exception and fulfils normally.
+
+### 5.13 `GET /admin-api/imsa/audit?page=1&limit=25`
+
+Required permission: `imsaManagement`. Same page/limit defaults and bounds; no other
+query filters. HTTP 200:
+
+```json
+{
+  "success": true,
+  "message": "Success",
+  "data": {
+    "items": [
+      {
+        "id": "507f1f77bcf86cd799439014",
+        "actorId": "507f1f77bcf86cd799439015",
+        "action": "registration.read",
+        "registrationId": "507f1f77bcf86cd799439011",
+        "reportId": null,
+        "outcome": "authorized_attempt",
+        "correlationId": "request-correlation-id",
+        "createdAt": "2026-11-09T12:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+| Audit field | Meaning |
+|---|---|
+| `id` / `actorId` | Access-event ID and authenticated admin ID. |
+| `action` | Clinical access action such as `registration.list`, `registration.read`, `report.read`. |
+| `registrationId` / `reportId` | Target identifiers, nullable when not applicable. |
+| `outcome` | `authorized_attempt` or `denied`. An allowed attempt is not proof that a file finished downloading. |
+| `correlationId` | Request correlation for operational investigation. |
+| `createdAt` | UTC event timestamp. |
+
+Newest first. Like exceptions, response contains `items` without total/count
+pagination metadata. Audit rows contain no submitted clinical text, filenames,
+email addresses or tokens. The endpoint does not create or resolve audit events.
+
+## 6. Errors, retries and integration checklist
+
+### 6.1 Errors to handle
+
+All IMSA JSON errors use §1.3's envelope. HTTP status is significant even when a
+client's HTTP library does not automatically reject non-2xx responses.
+
+| HTTP / common code | Meaning | What the integrator should do |
+|---|---|---|
+| 401 `MISSING_API_KEY`, `INVALID_API_KEY` | Missing/wrong surface key. | Fix the server adapter configuration; never ask an applicant for this key. Core missing its configured key can instead return 500 `INVALID_API_KEY`. |
+| 401 `AUTH_REQUIRED`, `INVALID_TOKEN` | Booking bearer token missing, invalid, expired or for another registration. | Run booker-email access recovery; do not create another booking as token recovery. |
+| 401 `MISSING_JWT_TOKEN`, `INVALID_CREDENTIALS`, `INACTIVE_ADMIN`, password-change codes | Admin session/account needs attention. | Reauthenticate or complete account setup with an authorized admin. |
+| 403 `INSUFFICIENT_PERMISSIONS` | Operator lacks the required capability. | Hide/disable the action appropriately and request correct role assignment. A valid token alone is insufficient. |
+| 404 `IMSA_REGISTRATION_NOT_FOUND`, `IMSA_REPORT_NOT_FOUND` | Booking/report does not exist or is not in the requested scope. | Check correct registration/report/reference values. Do not retry another person's identifier. |
+| 409 `CONFLICT` | Slot taken, checkout already in progress, stale appointment revision, reused idempotency key with changed data, consent version changed, or unresolved payment outcome. | Read the message/context, refresh relevant state, and follow the flow-specific recovery. Never interpret all conflicts as “pay again.” |
+| 413 `PAYLOAD_TOO_LARGE` | JSON request exceeds its size limit. | Reduce the JSON payload; do not base64 files inside JSON. |
+| 415 `INVALID_INPUT` | Submission content type is unsupported. | Use JSON or the documented multipart format. |
+| 422 `VALIDATION_ERROR` | Invalid/missing field, bad date, strict extra field or malformed report. | Show field details when available and correct the request. |
+| 422 `EMAIL_NOT_VERIFIED`, `EMAIL_CODE_INVALID` | Missing/expired proof or incorrect OTP. | Verify/reverify the booker's email. Keep OTP codes as strings. |
+| 422 `FILE_TOO_LARGE`, `UNSUPPORTED_FILE_TYPE` | Report fails upload rules. | Explain the accepted types/20 MiB limit; let the applicant choose a valid file. |
+| 429 `RESEND_TOO_SOON`, `RATE_LIMIT_EXCEEDED` | OTP cooldown, request throttling or upload concurrency is exhausted. | Respect `Retry-After` when present; use bounded backoff. OTP resend cooldown is 60 seconds. |
+| 502 `PROVIDER_ERROR` | Payment/provider verification could not be completed. | Refresh status and use support/recovery; do not assume money was not taken or initiate another payment blindly. |
+| 503 `IMSA_INTAKE_UNAVAILABLE` | Disabled/unready intake/package, missing staff recipients, upload/storage/scanner outage or checkout reconciliation problem. | Show the relevant unavailable state; use config/status to distinguish a disabled product from report-only outage. |
+| 500 `INTERNAL_ERROR` or other server error | Unexpected backend failure, including required audit/storage failures. | Preserve the registration reference and request correlation if available; retry reads cautiously and use idempotency for submission retries. |
+
+The outer API-key check can fail before the IMSA router adds its normal response
+headers. Admin login's own rate limiter returns `{status:429,message:...}` rather
+than the IMSA envelope; handle that when implementing the separate login screen.
+
+### 6.2 Money and scheduling recovery rules
+
+- Financial success and appointment confirmation are separate. A paid package waits
+  for staff confirmation; a paid consultation can need another slot.
+- Never trust query parameters/redirect results as proof of payment. Fetch status.
+- Stop all payment prompts when `reconciliationRequired` is true. Use the support
+  address/reference and the admin exception workflow.
+- Holds start at checkout, normally 15 minutes. Retrying does not renew them.
+  Expired hold plus unknown provider outcome must be reconciled; it is not permission
+  to open another checkout or silently choose a new slot for an unpaid attempt.
+- Late successful payment remains paid. If the slot is gone, use a paid replacement
+  slot without another charge.
+- Use registration-scoped checkout for all IMSA retries, including after app signup.
+  Generic invoice reinitiation is intentionally refused for these invoices.
+- No API in this guide issues refunds, sells package components, offers instalments,
+  makes clinical eligibility decisions, or records attendance. Staff must not invent
+  those actions in the UI from payment/appointment state alone.
+
+### 6.3 Delivery and privacy expectations
+
+Applicant emails cover receipt, a single applicable unpaid reminder, verified
+payment and appointment confirmation. Staff emails cover the three operational
+alerts in §5.3. Delivery is durable/retried and at least once; a process crash or
+partial multi-recipient failure can duplicate mail. Reminders are skipped once
+paid, under reconciliation, closed, or past the preference time. Email delivery
+failure is not evidence that a saved registration failed.
+
+Do not put patient names, health details, reports or bearer tokens into analytics,
+public URLs or shared caches. Clinical reads/downloads stay behind admin permission
+and durable access audit. Retain `private, no-store` behavior through website/admin
+adapters and serve report bytes only to authorized staff.
+
+The core applies an aggregate limit of 2,000 web IMSA requests per 15 minutes per
+calling server IP. The website adapter must also apply applicant-IP abuse controls;
+a shared server IP limit is not an individual applicant limit. OTP resend/guess
+limits apply in addition. Bound uploads and respect rate-limit responses.
+
+### 6.4 Integration readiness checklist
+
+- Obtain the actual API origin, correct surface keys and operator access; do not
+  assume either website origin hosts the API.
+- Render config by its field meanings; separate global readiness, package switch,
+  slot availability and report availability.
+- Implement the two purchase forms, optional gender/YOB inputs and female-first package selection, strict payloads,
+  approved versioned consent copy and booker-email verification.
+- Preserve receipt ID/reference/token and idempotency key; show authoritative saved
+  pricing before initiating checkout.
+- Build `/booking/:registrationId`, token recovery, hosted-checkout return/status
+  polling, reconciliation messaging and paid consultation slot replacement.
+- Build permission-aware admin catalogue/default/recipient editing, calendar,
+  appointment revision handling, private report downloads, exception and audit views.
+- Verify end-to-end payment/scheduling, upload privacy and operator delivery on the
+  target environment. Unit/schema checks do not establish live provider readiness.
+
+Core implementation and deployment operations are managed by the backend team.
+No UI is delivered by the core API branch. The optional repository runbook
+[IMSA launch operations](plans/imsa-launch-operations.md) covers server setup and
+release evidence; it is supplementary and is not required to understand this guide.
+
+## Bulk consultation-slot processing
+
+Admin settings optionally expose `bulkSlotProcessing: { supported: true,
+available: boolean, maxSlots: 1000 }`. Missing means unsupported; queue-disabled
+core advertises unavailable. Existing clients may ignore this additive field.
+
+`POST /admin-api/imsa/slots/bulk` requires admin key/session, `imsaManagement`,
+`Idempotency-Key: <UUID>`, and JSON `{ doctorEmail, expectedSettingsRevision, items:
+[{ startsAt: "<UTC ISO Z>", durationMinutes: 30 }] }`. The single normalized doctor email is stored with the job and included in its idempotency fingerprint. Accepts 1–1000 unique
+start times spanning at most 93 days; lengths are integer 5–240 minutes. Malformed
+requests return 422, changed settings or reused keys with different input return
+409, disabled queues return 503. Same key/creator/payload returns the same job,
+even after settings change. Accepted jobs return HTTP 202 in the standard envelope.
+
+`GET /admin-api/imsa/slots/bulk/:batchId` requires admin key/session and
+`imsaManagement`, including for another creator's known job. It returns HTTP 200:
+`{ batchId, doctorEmail, status, message, createdAt, startedAt, completedAt, total, processed,
+created, failed, existing, remaining, percent, outcomes }`. Status is queued,
+running, completed or failed. Outcomes are returned only for terminal states;
+each has startsAt, endsAt, durationMinutes, state (created/failed/existing), reason.
+Expected slot conflicts count as processed failures; completed can have failures.
+Infrastructure failure may leave remaining > 0 and percent < 100.
+
+Jobs use immutable accepted scheduling rules, with WAT notice anchored to
+acceptance, while refusing slots that become past. Settings edits do not cancel
+jobs. Slot publication and result checkpoints are atomic. Accepted jobs persist
+before enqueue; a minute outbox sweep repairs interrupted dispatch. Redis/worker
+retries resume the cursor. Exhausted jobs retain partial results and failure text.
+Admin polls immediately and every five seconds while visible, without overlapping
+requests; focus triggers an immediate refresh. Browser close stops polling, not
+processing. Persist the submission key/payload before POST and retry uncertain
+submissions with the same key; never silently fall back to browser execution.
+
+Rollout: generate Prisma client and apply Mongo collection/index changes before
+starting the new worker and advertising capability. Verify restart recovery in
+staging with synthetic slots. No historical data backfill is needed.
+
+### Doctor-slot rollout and browser recovery
+
+Apply additive `doctorEmail` fields on slots/jobs, the doctor/publication/start index and nullable email-event payload before starting updated workers. Generate the Prisma client. Finish active old backend jobs and stop old browser publishing sessions before deploying the changed contract. Existing slots are not reassigned or withdrawn automatically; operators withdraw free unassigned slots manually. Never force withdrawal of held or confirmed slots.
+
+The admin expands finite weekly WAT patterns with multiple windows per selected weekday, shared duration/gap, 93-day/1,000-slot bounds, and current appointment rules. Excluded preview consultations are applied only after regenerating and validating the underlying plan against fresh rules. Both execution modes receive the exact remaining list and one doctor email.
+
+Browser checkpoints and backend submission intents use v2 cache records. Legacy v1 records remain readable: browser publication cannot resume without a doctor identity, and interrupted writes must be inspected before explicit discard. Known legacy backend jobs can still be polled; uncertain legacy submissions without an email cannot be resubmitted automatically. Recovery matches doctor email plus exact start/end, never another doctor's same-time slot. Doctor emails are private operational data in authenticated admin caches and do not enter public responses.
+
+CI/release verification must cover Mongo transaction races, outbox rollback, Redis worker restart, both admin publishing modes, initial/paid-replacement patient flows and email delivery with synthetic recipients. No live database migration or deployment is implied by this document.

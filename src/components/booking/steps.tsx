@@ -1065,6 +1065,24 @@ export function StepPay() {
                 </dd>
               </div>
             )}
+            {sel?.purchaseOptions && sel.purchaseOptions.cycles > 1 && (
+              <>
+                <div className="flex justify-between gap-3 py-[0.7em]">
+                  <dt className="text-white/75">Per cycle × {sel.purchaseOptions.cycles} cycles</dt>
+                  <dd className="shrink-0 font-semibold">
+                    <Naira minor={sel.purchaseOptions.subtotalMinor} />
+                  </dd>
+                </div>
+                {sel.purchaseOptions.discountMinor > 0 && (
+                  <div className="flex justify-between gap-3 py-[0.7em]">
+                    <dt className="text-white/75">Discount ({sel.purchaseOptions.discountBps / 100}%)</dt>
+                    <dd className="shrink-0 font-semibold">
+                      −<Naira minor={sel.purchaseOptions.discountMinor} />
+                    </dd>
+                  </div>
+                )}
+              </>
+            )}
             {sel && (
               <div className="flex justify-between gap-3 py-[0.7em]">
                 <dt className="text-white/75">Price band</dt>

@@ -124,6 +124,9 @@ interface BookingState {
   /** The saved booking (and its authoritative price) once it has been created. */
   receipt: Receipt | null;
   payment: PaymentStatus | null;
+  /** The plan built on the pricing page (cycles, egg source, medication), used for a package booking. null: the defaults (one cycle, own eggs, no medication). */
+  plan: { cycles: number; egg: string; med: boolean } | null;
+  setPlan: (plan: { cycles: number; egg: string; med: boolean } | null) => void;
   set: (patch: Partial<BookingData>) => void;
   setConfig: (config: ImsaConfig | null, state: "ready" | "unavailable", issue?: string) => void;
   setProof: (proof: EmailProof | null) => void;
@@ -147,6 +150,8 @@ export const useBookingStore = create<BookingState>((set) => ({
   idem: null,
   receipt: null,
   payment: null,
+  plan: null,
+  setPlan: (plan) => set({ plan }),
   set: (patch) =>
     set((s) => {
       const data = { ...s.data, ...patch };
@@ -162,7 +167,7 @@ export const useBookingStore = create<BookingState>((set) => ({
   next: () => set((s) => ({ step: Math.min(s.step + 1, TOTAL_STEPS + 1), dir: "forward" })),
   back: () => set((s) => ({ step: Math.max(s.step - 1, 1), dir: "back" })),
   goTo: (step) => set((s) => ({ step, dir: step < s.step ? "back" : "forward" })),
-  reset: () => set({ step: 1, dir: "forward", data: EMPTY, proof: null, idem: null, receipt: null, payment: null }),
+  reset: () => set({ step: 1, dir: "forward", data: EMPTY, proof: null, idem: null, receipt: null, payment: null, plan: null }),
 }));
 
 /** True while the email proof is still good: the code was accepted, and less than 15 minutes ago. */

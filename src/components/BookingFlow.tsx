@@ -234,9 +234,14 @@ export default function BookingFlow() {
       return;
     }
     if (r.code === "CONFLICT") {
-      // A time was taken, or the consent wording changed: read the settings again.
+      // A time was taken, the consent wording changed, or the prices changed: read the settings again.
       const sent = config?.consentVersion;
+      const sentRevision = config?.pricingRevision;
       const fresh = await loadConfig();
+      if (fresh && data.product === "package" && sentRevision !== undefined && fresh.pricingRevision !== sentRevision) {
+        setError("Our prices were updated. Please check the new total when you press Confirm booking again.");
+        return;
+      }
       if (fresh && sent && fresh.consentVersion !== sent) {
         set({ consentCare: false, consentShare: false, consentAuthority: false });
         goTo(8);
@@ -260,7 +265,7 @@ export default function BookingFlow() {
       setError("Your email check has expired. Please verify your email again.");
       return;
     }
-    const submission = buildSubmission(data, proof.id, config.consentVersion);
+    const submission = buildSubmission(data, proof.id, config.consentVersion, { config, plan: useBookingStore.getState().plan });
     const files: [string, File][] = [];
     if (config.reportsAvailable) {
       if (data.report1) files.push(["patientReport", data.report1]);
@@ -505,7 +510,7 @@ export default function BookingFlow() {
           </ol>
 
           {/* Only this middle part scrolls, and only when a step is taller than the screen; the step count and the buttons stay in view. */}
-          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto scrollbar-none [&::-webkit-scrollbar]:hidden">
           <h1 id="book-title" className="mt-[clamp(0.75rem,3vh,2rem)] mb-0 font-heading text-[clamp(1.5rem,min(1.15rem+1.2vw,4.6vh),2.25rem)] leading-[1.1] font-semibold tracking-tight ">
             {cfg.title}
           </h1>

@@ -217,7 +217,7 @@ export default function Faq() {
 
   return (
     <section id="faq" aria-labelledby={`${uid}-title`} className="scroll-mt-28 bg-band px-6 py-24 max-md:px-4 max-md:py-16">
-      <div className="mx-auto flex max-w-[880px] flex-col gap-10">
+      <div className="mx-auto flex max-w-220 flex-col gap-10">
         <div className="flex flex-col items-center gap-3 text-center">
           <h2 id={`${uid}-title`} className="m-0 font-heading text-fl-h2 leading-[1.1] font-semibold tracking-tight text-ink">
             FAQs
