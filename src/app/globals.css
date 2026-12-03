@@ -399,3 +399,87 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .hero-gate[data-ready] .hero-in { animation: none; }
 }
+
+/* The home page price card: its receipt floats gently, and the placeholder lines shimmer. The real prices are on the pricing page. */
+@keyframes price-float {
+  0%,
+  100% {
+    transform: rotate(3deg) translateY(0);
+  }
+  50% {
+    transform: rotate(3deg) translateY(-8px);
+  }
+}
+@keyframes price-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+.price-receipt {
+  transform: rotate(3deg);
+  animation: price-float 6s ease-in-out infinite;
+}
+.price-card:hover .price-receipt {
+  animation-play-state: paused;
+}
+.price-shimmer {
+  background: linear-gradient(90deg, #e1e5ea 0%, #e1e5ea 35%, #fafbfc 50%, #e1e5ea 65%, #e1e5ea 100%);
+  background-size: 300% 100%;
+  animation: price-shimmer 1.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .price-receipt,
+  .price-shimmer {
+    animation: none;
+  }
+}
+
+/* The payment success screen: the badge pops in, two rings spread from it, a few specks fly out, and the text rises in after. */
+@keyframes ps-pop {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes ps-ring {
+  0% { transform: scale(0.6); opacity: 0.7; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+@keyframes ps-tick {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes ps-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ps-bit {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--r)); }
+}
+.ps-badge { animation: ps-pop 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
+.ps-ring { animation: ps-ring 1.6s cubic-bezier(0.22, 0.8, 0.2, 1) 0.3s both; }
+.ps-ring.two { animation-delay: 0.6s; }
+.ps-tick { stroke-dasharray: 30; stroke-dashoffset: 30; animation: ps-tick 0.5s cubic-bezier(0.22, 0.8, 0.2, 1) 0.45s forwards; }
+.ps-up { animation: ps-up 0.6s cubic-bezier(0.22, 0.8, 0.2, 1) both; }
+.ps-bit { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border-radius: 2px; animation: ps-bit 1.4s cubic-bezier(0.22, 0.8, 0.2, 1) 0.35s both; }
+@media (prefers-reduced-motion: reduce) {
+  .ps-badge, .ps-ring, .ps-up, .ps-bit { animation: none; }
+  .ps-ring, .ps-bit { display: none; }
+  .ps-tick { animation: none; stroke-dashoffset: 0; }
+}
+
+/* The payment failed screen: the badge shakes once, like a head saying no. */
+@keyframes ps-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(2px); }
+}
+.ps-shake { animation: ps-shake 0.5s ease 0.65s both; }
+@media (prefers-reduced-motion: reduce) {
+  .ps-shake { animation: none; }
+}

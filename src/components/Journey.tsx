@@ -88,7 +88,7 @@ export default function Journey() {
   const [abroad, setAbroad] = useState(false);
 
   return (
-    <section id="journey" aria-labelledby="journey-title" className="bg-bg px-6 pt-0 pb-24 max-md:px-4 max-md:pb-16">
+    <section id="journey" aria-labelledby="journey-title" className="bg-bg px-6 py-24 max-md:px-4 max-md:py-16">
       <div className="mx-auto flex max-w-7xl flex-col gap-8">
         <div className="mx-auto flex max-w-190 flex-col items-center gap-4 text-center">
           <h2 id="journey-title" className="m-0 font-heading text-fl-h2 leading-[1.1] font-semibold tracking-tight text-ink">

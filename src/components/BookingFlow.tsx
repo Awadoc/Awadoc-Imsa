@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import Logo from "@/components/Logo";
 import ThemeToggle from "@/components/ThemeToggle";
-import { registerBooking, startPayment } from "@/app/actions/imsa";
+import { getPaymentStatus, registerBooking, startPayment } from "@/app/actions/imsa";
+import PaymentFailed from "@/components/PaymentFailed";
+import PaymentSuccess from "@/components/PaymentSuccess";
+import PaymentWaiting from "@/components/PaymentWaiting";
 import { loadBookingConfig } from "@/lib/imsa/loadConfig";
 import { useLoaderStore } from "@/store/useLoaderStore";
 import { buildSubmission, COUNTRY_CODES, FIELD_LABELS, fullName, watLabel } from "@/lib/imsa/map";
-import type { ActionError } from "@/lib/imsa/types";
+import type { ActionError, PaymentStatus } from "@/lib/imsa/types";
 import { proofIsFresh, TOTAL_STEPS, useBookingStore, type BookingData } from "@/store/useBookingStore";
 import {
   formatTime,
@@ -120,6 +123,14 @@ export default function BookingFlow() {
   // `busy` is true while the booking is being saved or the payment page is being opened.
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The payment page opens in another tab. While it is open this page waits (and checks by itself); when the payment has gone through, a success screen shows here.
+  const [pay, setPay] = useState<{ url: string; opened: boolean } | null>(null);
+  const [checking, setChecking] = useState(false);
+  // The payment did not arrive: the payment tab was closed and nothing came through. The page keeps looking, so a late payment still turns this into the success screen.
+  const [failed, setFailed] = useState(false);
+  const payTab = useRef<Window | null>(null);
+  const closedAt = useRef<number | null>(null);
+  const [paid, setPaid] = useState<{ status: PaymentStatus; firstName: string; email: string; reference: string } | null>(null);
 
   // The service's settings (which products are open, prices, the consent version, ...) are read once from the server.
   // "Start booking" has normally loaded them already; opening /book directly shows the AwaDoc loader until they are in.
@@ -270,21 +281,90 @@ export default function BookingFlow() {
     setReceipt(r.data);
   };
 
-  const payNow = async () => {
+  // Reads the payment's state; once it is paid the success screen takes over.
+  const checkPaid = useCallback(async () => {
+    const rec = useBookingStore.getState().receipt;
+    if (!rec) return;
+    setChecking(true);
+    const r = await getPaymentStatus(rec.registrationId);
+    setChecking(false);
+    if (r.ok && r.data.paymentStatus === "paid") {
+      const d = useBookingStore.getState().data;
+      setPaid({ status: r.data, firstName: d.first1.trim(), email: d.email.trim(), reference: r.data.reference ?? rec.reference });
+      setPay(null);
+    }
+  }, []);
+
+  // While the payment tab is open (and after a failure): look every few seconds, and straight away when this tab is shown again. If the payment tab is
+  // closed and nothing has arrived after a short wait, the payment is treated as failed.
+  useEffect(() => {
+    if ((!pay && !failed) || paid) return;
+    let tries = 0;
+    const id = window.setInterval(() => {
+      if (++tries > 600) return window.clearInterval(id);
+      void checkPaid();
+      if (pay && payTab.current?.closed) {
+        closedAt.current ??= Date.now();
+        if (Date.now() - closedAt.current > 25_000) {
+          setPay(null);
+          setFailed(true);
+        }
+      }
+    }, 4000);
+    const again = () => document.visibilityState === "visible" && void checkPaid();
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("focus", again);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("focus", again);
+    };
+  }, [pay, failed, paid, checkPaid]);
+
+  // `tab` is a blank tab opened at the moment of the click (browsers only allow a new tab then); the payment address is put into it once we have it.
+  const payNow = async (tab: Window | null) => {
     if (!receipt) return;
     const r = await startPayment(receipt.registrationId);
     if (!r.ok) {
+      tab?.close();
       setBusy(false);
       return handleProblem(r);
     }
     if (r.data.reconciliationRequired) {
+      tab?.close();
       setBusy(false);
       setError("There's a problem with a payment on this booking, so we've stopped new payments. Please email help@awadoc.com with your reference " + receipt.reference + ".");
       return;
     }
-    // A checkout address means go and pay; without one the booking is already paid, so show where it stands.
-    if (r.data.paymentUrl) window.location.assign(r.data.paymentUrl);
-    else router.push(`/booking/${receipt.registrationId}`);
+    // A checkout address means go and pay, in another tab; without one the booking is already paid, so show where it stands.
+    const url = r.data.paymentUrl;
+    if (url) {
+      closedAt.current = null;
+      payTab.current = tab;
+      setFailed(false);
+      let opened = false;
+      if (tab && !tab.closed) {
+        tab.location.href = url;
+        opened = true;
+      } else opened = !!window.open(url, "_blank", "noopener,noreferrer");
+      setPay({ url, opened });
+      setBusy(false);
+    } else {
+      tab?.close();
+      router.push(`/booking/${receipt.registrationId}`);
+    }
+  };
+
+  // "Try again" on the failed screen: the same as pressing Pay, so the payment tab is opened at the click.
+  const retryPay = async () => {
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    setBusy(true);
+    try {
+      await payNow(tab);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const onPrimary = async () => {
@@ -293,12 +373,17 @@ export default function BookingFlow() {
       next();
       return;
     }
+    // Open the payment tab now, while the click still counts: it is filled in once the payment address arrives.
+    let tab: Window | null = null;
+    if (receipt) {
+      tab = window.open("about:blank", "_blank");
+      if (tab) tab.opener = null;
+    }
     setBusy(true);
     try {
-      if (receipt) await payNow();
+      if (receipt) await payNow(tab);
       else await confirmBooking();
     } finally {
-      // The page is left when the payment page opens; otherwise the button works again.
       if (!receipt) setBusy(false);
     }
   };
@@ -324,6 +409,39 @@ export default function BookingFlow() {
   const pct = Math.round((shownStep / shownTotal) * 100);
   // Until the options are in, only the AwaDoc loader (in the layout) is on screen; the page then arrives with its soft fade in.
   if (configState === "loading") return null;
+  if (paid)
+    return (
+      <PaymentSuccess
+        status={paid.status}
+        reference={paid.reference}
+        firstName={paid.firstName}
+        email={paid.email}
+        onHome={() => {
+          useBookingStore.getState().reset();
+          router.push("/");
+        }}
+      />
+    );
+  if (failed && receipt) {
+    const d = useBookingStore.getState().data;
+    const rows: [string, string][] = [["Booking", d.product === "virtual" ? "Virtual consultation" : "Full treatment package"]];
+    if (when) rows.push(["Preferred time", when]);
+    rows.push(["Date", new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })]);
+    return (
+      <PaymentFailed
+        amountMinor={receipt.pricing.amountMinor}
+        reference={receipt.reference}
+        firstName={d.first1.trim()}
+        rows={rows}
+        busy={busy}
+        onRetry={() => void retryPay()}
+        onHome={() => {
+          useBookingStore.getState().reset();
+          router.push("/");
+        }}
+      />
+    );
+  }
   return (
     <div className={`booking-scope flex h-dvh flex-col overflow-hidden bg-band font-sans text-ink ${leaving ? "book-leave" : "book-fade"}`}>
       {/* Floating pill header: logo and "Genomics booking", Help, home and the theme switch. */}
@@ -450,6 +568,7 @@ export default function BookingFlow() {
         </aside>
       </div>
       </div>
+      {pay && <PaymentWaiting url={pay.url} opened={pay.opened} checking={checking} onCheck={() => void checkPaid()} onClose={() => setPay(null)} />}
     </div>
   );
 }

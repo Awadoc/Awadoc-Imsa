@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useLandingPrices } from "@/components/PricesProvider";
 import { TRAVEL_GREETING, TRAVEL_MAIL, TRAVEL_TOPICS, type Block, type TravelTopic } from "@/lib/travelHelp";
 
 type Msg = { me: true; text: string } | { me: false; title: string; blocks: Block[]; mail: boolean };
@@ -22,6 +23,10 @@ export default function TravelHelp({ className, children }: { className: string;
   const endRef = useRef<HTMLDivElement>(null);
   const timers = useRef<number[]>([]);
   const close = useCallback(() => setOpen(false), []);
+  const prices = useLandingPrices();
+  // The package price in the answers comes from the booking config, never from the code.
+  const packageName = prices ? `The ₦${prices.packageNgn.toLocaleString("en-US")} package` : "The full treatment package";
+  const fill = (blocks: Block[]): Block[] => blocks.map((b) => ("p" in b ? { p: b.p.replace("{PACKAGE}", packageName) } : b));
 
   useEffect(() => {
     if (open) {
@@ -70,7 +75,7 @@ export default function TravelHelp({ className, children }: { className: string;
     setTyping(true);
     timers.current.push(
       window.setTimeout(() => {
-        setLog((l) => [...l, { me: false, title: topic.title, blocks: topic.answer, mail: !!topic.mail }]);
+        setLog((l) => [...l, { me: false, title: topic.title, blocks: fill(topic.answer), mail: !!topic.mail }]);
         setAsked((a) => [...a, topic.id]);
         setTyping(false);
       }, 650),

@@ -629,7 +629,21 @@ export function useSlots() {
   useEffect(() => {
     void load();
   }, [load]);
-  return { ...state, reload: load };
+  // Times inside the lead days window (for example anything less than 2 days away when the lead is 2), outside the bookable dates or on an excluded weekday
+  // would be refused when the booking is submitted, so they are not offered at all. That way nobody gets an error just before paying.
+  const config = useBookingStore((st) => st.config);
+  const items = useMemo(() => {
+    if (!config) return state.items;
+    const earliest = addDays(watToday(), config.minLeadDays);
+    return state.items.filter((slot) => {
+      const day = watParts(slot.startsAt).day;
+      if (day < earliest) return false;
+      if (config.startDate && day < config.startDate) return false;
+      if (config.endDate && day > config.endDate) return false;
+      return !config.excludedWeekdays.includes(weekdayOf(day));
+    });
+  }, [state.items, config]);
+  return { ...state, items, reload: load };
 }
 
 /** Pick a published consultation slot: a calendar of the days that have one, then that day's times. */

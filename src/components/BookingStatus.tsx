@@ -13,8 +13,8 @@ import { watLabel } from "@/lib/imsa/map";
 import type { ActionError, PaymentStatus } from "@/lib/imsa/types";
 
 const SUPPORT = "help@awadoc.com";
-// After checkout the payment is confirmed on the server a little later, so the status is read again: after 5, 10, then every 30 seconds, a few times.
-const POLL_SECONDS = [5, 10, 30, 30, 30, 30];
+// After checkout the payment is confirmed on the server a little later, so the status is read again: after 5, 10, then every 15 seconds for a few minutes.
+const POLL_SECONDS = [5, 10, ...Array<number>(24).fill(15)];
 
 const button =
   "h-11 cursor-pointer rounded-full bg-ink px-6 text-btn font-semibold text-bg transition-colors hover:bg-brand hover:text-[#07110c] disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted/60";
@@ -30,6 +30,7 @@ export default function BookingStatus({ registrationId }: { registrationId: stri
   const [polls, setPolls] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [info, setInfo] = useState("");
   const started = useRef(false);
 
   const load = useCallback(async () => {
@@ -78,21 +79,33 @@ export default function BookingStatus({ registrationId }: { registrationId: stri
   }, [unpaid, polls, load]);
 
   const payNow = async () => {
+    // The payment page opens in another tab (opened now, while the click counts); this page stays and updates by itself when the payment is in.
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
     setBusy(true);
     setMessage("");
+    setInfo("");
     const r = await startPayment(registrationId);
     if (!r.ok) {
+      tab?.close();
       setBusy(false);
       setMessage(r.message);
       return;
     }
     if (r.data.reconciliationRequired) {
+      tab?.close();
       setBusy(false);
       setStatus(r.data);
       return;
     }
-    if (r.data.paymentUrl) window.location.assign(r.data.paymentUrl);
-    else {
+    if (r.data.paymentUrl) {
+      if (tab && !tab.closed) tab.location.href = r.data.paymentUrl;
+      else window.open(r.data.paymentUrl, "_blank", "noopener,noreferrer");
+      setBusy(false);
+      setPolls(0);
+      setInfo("The payment page opened in a new tab. Pay there, then come back here: this page updates by itself.");
+    } else {
+      tab?.close();
       setBusy(false);
       setStatus(r.data);
     }
@@ -166,6 +179,7 @@ export default function BookingStatus({ registrationId }: { registrationId: stri
             )}
 
             {status.paymentStatus === "paid" && status.appointmentStatus === "scheduling_required" && <Reschedule registrationId={registrationId} onDone={setStatus} />}
+            {info && unpaid && <Notice>{info}</Notice>}
             {message && (
               <p role="alert" className="text-hero-sub leading-snug text-[#b23a3f]">
                 {message}

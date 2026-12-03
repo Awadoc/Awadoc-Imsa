@@ -77,13 +77,13 @@ export default function ContactPage() {
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               <Way icon="mail" title="">
                 <p className="m-0 text-[13px] text-muted">Email</p>
-                <a href={`mailto:${EMAIL}`} className="text-fl-lead font-semibold text-ink no-underline hover:text-brand">
+                <a href={`mailto:${EMAIL}`} className="text-fl-lead font-semibold text-[#21ba9b] underline decoration-[1.5px] underline-offset-4 transition-colors hover:text-brand-hover">
                   {EMAIL}
                 </a>
               </Way>
               <Way icon="globe" title="">
                 <p className="m-0 text-[13px] text-muted">Website</p>
-                <a href="https://www.awadoc.com" target="_blank" rel="noopener noreferrer" className="text-fl-lead font-semibold text-ink no-underline hover:text-brand">
+                <a href="https://www.awadoc.com" target="_blank" rel="noopener noreferrer" className="text-fl-lead font-semibold text-[#21ba9b] underline decoration-[1.5px] underline-offset-4 transition-colors hover:text-brand-hover">
                   www.awadoc.com
                 </a>
               </Way>

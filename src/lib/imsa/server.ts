@@ -4,6 +4,7 @@
 //   IMSA_API_URL      the HTTPS origin of the core API, without a trailing slash
 //   IMSA_WEB_API_KEY  the website server key (sent as the x-web-api-key header)
 import { cookies, headers } from "next/headers";
+import { landingPricesFrom, type LandingPrices } from "@/lib/imsa/landingPrices";
 import type { ActionError, ActionResult } from "@/lib/imsa/types";
 
 // For now the booking talks to the STAGING API (the production backend does not have the booking endpoints yet). The address is not secret, so it is the
@@ -128,6 +129,27 @@ export async function imsa<T>(method: "GET" | "POST" | "PUT", path: string, opts
 
   if (p.data === undefined) return fail(502, "BAD_RESPONSE", "We got an unexpected answer from the booking service. Please try again.");
   return { ok: true, data: p.data as T };
+}
+
+/**
+ * The prices for the landing page, read from the public config. The answer is kept for two minutes so the page stays fast and the booking service
+ * is not called for every visitor. Never throws: null means the prices could not be read (the page then says they are shown at booking).
+ */
+export async function getLandingPrices(): Promise<LandingPrices | null> {
+  if (!BASE || !KEY) return null;
+  try {
+    const res = await fetch(`${BASE}/web/imsa/config`, {
+      headers: { "x-web-api-key": KEY, Accept: "application/json" },
+      next: { revalidate: 120 },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { success?: boolean; data?: unknown };
+    if (json.success === false) return null;
+    return landingPricesFrom(json.data as Parameters<typeof landingPricesFrom>[0]);
+  } catch {
+    return null;
+  }
 }
 
 // ---- The booking's continuation token ----------------------------------------------------------

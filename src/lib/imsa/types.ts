@@ -1,4 +1,4 @@
-// The shapes of the IMSA website API (contract revision 2026-11-11, see 30-IMSA_WEB_API.md). Money is always an integer in kobo
+// The shapes of the IMSA website API (contract revision 2026-12-01, see the imsabacked guide). Money is always an integer in kobo
 // (minor NGN units). Only these website endpoints are used; the admin endpoints are never called from this site.
 
 export type Gender = "male" | "female";

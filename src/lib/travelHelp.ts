@@ -85,7 +85,7 @@ export const TRAVEL_TOPICS: TravelTopic[] = [
     title: "What isn't included in the price?",
     keys: { cost: 3, costs: 3, price: 3, included: 5, include: 4, extra: 4, extras: 4, flights: 1, budget: 3, pay: 2, money: 3, cash: 4, naira: 4, card: 2 },
     answer: [
-      { p: "The ₦7,500,000 package covers treatment. These are not included:" },
+      { p: "{PACKAGE} covers treatment. These are not included:" },
       { ul: ["Flights and visas", "Accommodation and local transport", "Meals and personal costs", "Extra IVF cycles, if needed"] },
       { p: "Cards work in many places, but bring some naira cash for small purchases." },
     ],

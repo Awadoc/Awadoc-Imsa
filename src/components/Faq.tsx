@@ -1,25 +1,23 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
+import { useLandingPrices } from "@/components/PricesProvider";
 import { formatPrice } from "@/lib/currency";
 import { useCurrencyStore } from "@/store/useCurrencyStore";
 import { useFaqStore } from "@/store/useFaqStore";
 import { useNouraStore } from "@/store/useNouraStore";
 
-// [name, amount in naira, is it an estimate]. Shown in the currency chosen in the nav.
-const prices: [string, number, boolean][] = [
-  ["Virtual counselling", 50_000, false],
-  ["In person counselling", 80_000, false],
-  ["Genotype confirmation test", 30_000, false],
-  ["IVF cycle", 2_900_000, true],
-  ["Fertility medication", 1_600_000, true],
-  ["Embryo testing (PGT-M)", 2_500_000, true],
-  ["Frozen embryo transfer", 500_000, true],
-  ["Full treatment package", 7_500_000, false],
-];
-
+// The price list is built from the booking service's config (see PricesProvider), not written here: the virtual counselling fee, the lines of the
+// default package (procedure prices are estimates until IMSA confirms them), and the package total. Shown in the currency chosen in the nav.
 function PriceList() {
   const currency = useCurrencyStore((s) => s.currency);
+  const live = useLandingPrices();
+  if (!live) return <p className="rounded-[calc(16*var(--u))] border border-ink/10 px-[calc(16*var(--u))] py-[calc(12*var(--u))]">Prices are shown when you start booking.</p>;
+  const prices: [string, number, boolean][] = [
+    ["Virtual counselling", live.virtualNgn, false],
+    ...live.items.map((i): [string, number, boolean] => [i.name, i.ngn, true]),
+    ["Full treatment package", live.packageNgn, false],
+  ];
   return (
     <dl className="divide-y divide-ink/10 rounded-[calc(16*var(--u))] border border-ink/10">
       {prices.map(([name, ngn, estimate]) => {
