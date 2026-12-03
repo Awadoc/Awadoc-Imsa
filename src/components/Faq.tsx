@@ -20,10 +20,10 @@ function PriceList() {
   ];
   return (
     <dl className="divide-y divide-ink/10 rounded-[calc(16*var(--u))] border border-ink/10">
-      {prices.map(([name, ngn, estimate]) => {
+      {prices.map(([name, ngn, estimate], idx) => {
         const { symbol, digits } = formatPrice(ngn, currency);
         return (
-          <div key={name} className="flex items-baseline justify-between gap-[calc(16*var(--u))] px-[calc(16*var(--u))] py-[calc(12*var(--u))]">
+          <div key={`${name}-${idx}`} className="flex items-baseline justify-between gap-[calc(16*var(--u))] px-[calc(16*var(--u))] py-[calc(12*var(--u))]">
             <dt>{name}</dt>
             <dd className="shrink-0 font-semibold text-ink">
               {symbol}

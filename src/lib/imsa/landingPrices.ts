@@ -141,7 +141,7 @@ export function landingPricesFrom(c: ConfigShape | null | undefined): LandingPri
 
   // The headline package price: the default package with the first egg choice (own eggs), as the service would quote it for one cycle.
   const ownEgg = eggs.find((e) => e.id === "own") ?? eggs[0];
-  const items = ownEgg ? [...def.items, { name: "IVF + ICSI cycle", ngn: ownEgg.ngn }] : def.items;
+  const items = ownEgg ? [...def.items, { name: def.items.some((i) => /ivf/i.test(i.name)) ? ownEgg.name : "IVF + ICSI cycle", ngn: ownEgg.ngn }] : def.items;
 
   return {
     virtualNgn: naira(c.virtualFeeMinor),

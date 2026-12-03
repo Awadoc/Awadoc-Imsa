@@ -26,7 +26,7 @@ export default function Pricing() {
     <section id="pricing" aria-label="Pricing" className="bg-tint px-6 py-24 max-md:px-4 max-md:py-16">
       <Link
         href="/pricing"
-        className="price-card relative mx-auto grid max-w-5xl grid-cols-[1.2fr_0.8fr] items-center gap-6 overflow-hidden rounded-[40px] bg-[#0a0d12] px-22 py-20 text-white no-underline focus-visible:outline-[2.5px] focus-visible:outline-offset-4 focus-visible:outline-brand max-md:grid-cols-1 max-md:rounded-4xl max-md:px-7 max-md:py-12"
+        className="price-card relative mx-auto grid max-w-5xl grid-cols-[1.2fr_0.8fr] items-center gap-6 overflow-hidden rounded-[40px] bg-[#0a0d12] px-22 py-20 text-white no-underline focus-visible:outline-[2.5px] focus-visible:outline-offset-4 focus-visible:outline-brand max-[570px]:grid-cols-1 max-md:rounded-4xl max-md:px-7 max-md:py-12"
       >
         <div>
           <h2 className="m-0 font-heading text-fl-h2 leading-[1.1] font-semibold tracking-tight text-white">Our Prices</h2>
@@ -41,7 +41,7 @@ export default function Pricing() {
           </span>
         </div>
 
-        <div aria-hidden="true" className="relative w-full max-w-[320px] justify-self-end max-md:mt-8 max-md:justify-self-center">
+        <div aria-hidden="true" className="relative w-full max-w-[320px] justify-self-end max-[570px]:mt-8 max-[570px]:justify-self-center">
           <div className="absolute inset-[18px_-8px_-8px_18px] -rotate-3 rounded-[22px] bg-[#21ba9b] opacity-90" />
           <div className="price-receipt relative rounded-[22px_22px_6px_6px] bg-white p-5.5 pb-4.5 text-[#1d1d29] shadow-[0_30px_50px_-24px_rgba(0,0,0,0.6)]">
             <div className="flex items-center justify-between">

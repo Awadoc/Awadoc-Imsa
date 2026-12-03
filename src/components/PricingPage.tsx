@@ -288,8 +288,8 @@ export default function PricingPage() {
                     {cost!.saving > 0 && <span className="book-fade rounded-full bg-[#f4fbd6] px-3 py-1.75 text-[13px] font-semibold text-[#3f4d0a]">You save {money(cost!.saving)}</span>}
                   </div>
                   <ul className="m-0 list-none p-0">
-                    {cost!.lines.map((l) => (
-                      <li key={l.name} className="book-fade grid grid-cols-[1fr_auto] items-baseline gap-4 border-b border-line py-3.5">
+                    {cost!.lines.map((l, idx) => (
+                      <li key={`${l.name}-${idx}`} className="book-fade grid grid-cols-[1fr_auto] items-baseline gap-4 border-b border-line py-3.5">
                         <span className="font-medium">
                           {l.name}
                           {l.sub && <small className="mt-0.5 block text-[13.5px] font-medium text-accent">{l.sub}</small>}

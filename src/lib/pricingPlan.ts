@@ -64,7 +64,9 @@ export function planCost(prices: LandingPrices, c: PlanChoice): PlanCost {
   const med = c.med && band.medicationNgn !== null ? band.medicationNgn : null;
   const rule = prices.cycles.find((r) => r.cycles === c.cycles) ?? prices.cycles[0];
   const lines: PlanCost["lines"] = band.items.map((i) => ({ name: i.name, ngn: i.ngn }));
-  if (egg) lines.push({ name: "IVF + ICSI cycle", sub: egg.name, ngn: egg.ngn });
+  // The egg source's price carries the IVF + ICSI cycle. If the package still has its own IVF line (old contents), the egg line is named by the egg option instead.
+  const ivfName = band.items.some((i) => /ivf/i.test(i.name)) ? egg?.name : "IVF + ICSI cycle";
+  if (egg) lines.push({ name: ivfName ?? egg.name, sub: ivfName === egg.name ? undefined : egg.name, ngn: egg.ngn });
   if (med !== null) lines.push({ name: "Medication", ngn: med });
   const perCycleKobo = Math.round(lines.reduce((s, l) => s + l.ngn, 0) * 100);
   const subtotalKobo = perCycleKobo * rule.cycles;
