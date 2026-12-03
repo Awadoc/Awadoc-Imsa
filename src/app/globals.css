@@ -422,9 +422,6 @@ html {
   transform: rotate(3deg);
   animation: price-float 6s ease-in-out infinite;
 }
-.price-card:hover .price-receipt {
-  animation-play-state: paused;
-}
 .price-shimmer {
   background: linear-gradient(90deg, #e1e5ea 0%, #e1e5ea 35%, #fafbfc 50%, #e1e5ea 65%, #e1e5ea 100%);
   background-size: 300% 100%;
