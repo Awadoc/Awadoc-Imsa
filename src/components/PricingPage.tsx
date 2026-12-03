@@ -49,7 +49,7 @@ export default function PricingPage() {
   const prices = useLandingPrices();
   const [choice, setChoice] = useState<PlanChoice | null>(null);
   const [icsi, setIcsi] = useState(false);
-  const book = () => void startBooking(router, plan ? { cycles: plan.cycles, egg: plan.egg, med: plan.med } : undefined);
+  const book = () => void startBooking(router, plan ? { cycles: plan.cycles, egg: plan.egg, med: plan.med, band: plan.band } : undefined);
 
   const money = (ngn: number) => {
     const p = formatPrice(ngn, currency);

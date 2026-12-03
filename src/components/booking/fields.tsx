@@ -77,6 +77,7 @@ export function SelectInput({
   placeholder,
   className = "",
   optionIcon,
+  drop = "auto",
   "aria-label": ariaLabel,
 }: {
   icon?: Icon;
@@ -87,12 +88,14 @@ export function SelectInput({
   className?: string;
   /** Something drawn before each option (a flag, say), and before the chosen value in the box. */
   optionIcon?: (option: string) => ReactNode;
+  /** "down" always opens the list downward (as tall as the room allows); "auto" flips upward when there is little room below. */
+  drop?: "auto" | "down";
   "aria-label"?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [box, setBox] = useState<{ left: number; top: number; width: number; max: number } | null>(null);
+  const [box, setBox] = useState<{ left: number; top?: number; bottom?: number; width: number; max: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -134,9 +137,14 @@ export function SelectInput({
   const show = () => {
     if (root.current) {
       const r = root.current.getBoundingClientRect();
-      // Always opens downward, as tall as the room below allows (at least 120px, at most 260px).
-      const max = Math.max(120, Math.min(260, window.innerHeight - r.bottom - 16));
-      setBox({ left: r.left, top: r.bottom + 6, width: Math.max(r.width, 140), max });
+      // Opens downward when there is room for it; otherwise it opens upward, so the list never runs off the screen. It is never taller than the room it has.
+      const below = window.innerHeight - r.bottom - 14;
+      const above = r.top - 14;
+      const up = drop === "auto" && below < 200 && above > below;
+      const max = Math.max(drop === "down" ? 140 : 80, Math.min(260, up ? above : below));
+      const width = Math.max(r.width, 140);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      setBox(up ? { left, bottom: window.innerHeight - r.top + 6, width, max } : { left, top: r.bottom + 6, width, max });
     }
     setActive(Math.max(0, options.indexOf(value)));
     setOpen(true);
@@ -200,7 +208,7 @@ export function SelectInput({
           <div
             data-pick-menu=""
             role="listbox"
-            style={{ left: box.left, top: box.top, width: box.width, maxHeight: box.max }}
+            style={{ left: box.left, top: box.top, bottom: box.bottom, width: box.width, maxHeight: box.max }}
             className="book-pop booking-scope fixed z-70 overflow-y-auto overscroll-contain rounded-[calc(14*var(--u))] border border-ink/10 bg-bg p-1.5 font-sans text-ink shadow-[0_24px_50px_-18px_rgba(0,50,40,0.45)] sleek-scroll"
           >
             {shown.length === 0 ? (
@@ -256,7 +264,7 @@ export function IconTile(_props: { icon?: Icon; className?: string }) {
 
 export function Notice({ children }: { icon?: Icon; children: ReactNode }) {
   return (
-    <div className="rounded-[calc(14*var(--u))] border border-ink/10 bg-ink/3 px-[1em] py-[0.85em] text-hero-sub leading-snug text-muted">
+    <div className="rounded-[calc(14*var(--u))] border border-ink/10 bg-ink/3 px-[1em] py-[0.7em] text-[clamp(0.6875rem,0.55rem+0.5vw,0.8125rem)] leading-snug text-muted">
       {children}
     </div>
   );

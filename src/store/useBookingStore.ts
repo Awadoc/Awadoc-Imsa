@@ -5,7 +5,15 @@ export type Genotype = "AS" | "AC" | "SS" | "SC" | "?";
 /** The two things the booking service sells: a virtual consultation in a published slot, or the full package. */
 export type Product = "virtual" | "package";
 
-export const TOTAL_STEPS = 10;
+/** The plan choices carried into the booking. `band` is the age package chosen to preview the price; the service itself picks the package from the birth years. */
+export interface StoredPlan {
+  cycles: number;
+  egg: string;
+  med: boolean;
+  band?: string;
+}
+
+export const TOTAL_STEPS = 12;
 
 /** The email check: a code is sent, then entered. `id` is the verification the API gave us. */
 export interface EmailProof {
@@ -125,8 +133,14 @@ interface BookingState {
   receipt: Receipt | null;
   payment: PaymentStatus | null;
   /** The plan built on the pricing page (cycles, egg source, medication), used for a package booking. null: the defaults (one cycle, own eggs, no medication). */
-  plan: { cycles: number; egg: string; med: boolean } | null;
-  setPlan: (plan: { cycles: number; egg: string; med: boolean } | null) => void;
+  plan: StoredPlan | null;
+  setPlan: (plan: StoredPlan | null) => void;
+  /** The six digits typed on the email check step (the footer's Verify email button checks them). */
+  emailCode: string;
+  setEmailCode: (code: string) => void;
+  /** True while the booking is being saved or the payment page is being opened (so the Pay button on the payment screen can show it). */
+  working: boolean;
+  setWorking: (working: boolean) => void;
   set: (patch: Partial<BookingData>) => void;
   setConfig: (config: ImsaConfig | null, state: "ready" | "unavailable", issue?: string) => void;
   setProof: (proof: EmailProof | null) => void;
@@ -152,6 +166,10 @@ export const useBookingStore = create<BookingState>((set) => ({
   payment: null,
   plan: null,
   setPlan: (plan) => set({ plan }),
+  emailCode: "",
+  setEmailCode: (emailCode) => set({ emailCode }),
+  working: false,
+  setWorking: (working) => set({ working }),
   set: (patch) =>
     set((s) => {
       const data = { ...s.data, ...patch };
@@ -167,7 +185,7 @@ export const useBookingStore = create<BookingState>((set) => ({
   next: () => set((s) => ({ step: Math.min(s.step + 1, TOTAL_STEPS + 1), dir: "forward" })),
   back: () => set((s) => ({ step: Math.max(s.step - 1, 1), dir: "back" })),
   goTo: (step) => set((s) => ({ step, dir: step < s.step ? "back" : "forward" })),
-  reset: () => set({ step: 1, dir: "forward", data: EMPTY, proof: null, idem: null, receipt: null, payment: null, plan: null }),
+  reset: () => set({ step: 1, dir: "forward", data: EMPTY, proof: null, idem: null, receipt: null, payment: null, plan: null, emailCode: "" }),
 }));
 
 /** True while the email proof is still good: the code was accepted, and less than 15 minutes ago. */

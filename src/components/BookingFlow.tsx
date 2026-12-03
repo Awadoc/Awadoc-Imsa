@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import Logo from "@/components/Logo";
 import ThemeToggle from "@/components/ThemeToggle";
 import { getPaymentStatus, registerBooking, startPayment } from "@/app/actions/imsa";
@@ -17,57 +17,73 @@ import { proofIsFresh, TOTAL_STEPS, useBookingStore, type BookingData } from "@/
 import {
   formatTime,
   StepBook,
+  StepConsent,
   StepService,
+  StepPlan,
   StepLabs,
   StepLocation,
   StepPartner,
   StepPay,
   StepVerify,
+  runEmailVerify,
   StepWho,
   StepAbout,
   StepHealth,
 } from "@/components/booking/steps";
 import { dayLabel } from "@/lib/imsa/map";
 import { Notice } from "@/components/booking/fields";
+import { ngn, usePlan } from "@/components/booking/PlanPicker";
+import { landingPricesFrom } from "@/lib/imsa/landingPrices";
+import { planFromParams } from "@/lib/pricingPlan";
 
 const STEPS: { title: string; sub: string; Body: ComponentType; wide?: boolean }[] = [
   { title: "What would you like to book?", sub: "You can start with counselling and book treatment later.", Body: StepService },
+  { title: "Your plan", sub: "Your final price depends on these choices.", Body: StepPlan },
   { title: "Who is this booking for?", sub: "You'll always be the main contact for this booking.", Body: StepWho },
   { title: "About you", sub: "Tell us about you first. Your partner is next.", Body: StepAbout },
   { title: "Your health details", sub: "", Body: StepHealth },
   { title: "Your partner's information", sub: "", Body: StepPartner },
   { title: "Where do you live?", sub: "", Body: StepLocation },
-  { title: "Verify your email", sub: "", Body: StepVerify },
-  { title: "Pick a time", sub: "Choose when you would like to be seen, then read and agree to the consents.", Body: StepBook, wide: true },
+  { title: "Confirm your email", sub: "", Body: StepVerify },
+  { title: "Pick a time", sub: "Choose when you would like to be seen.", Body: StepBook, wide: true },
+  { title: "Before you continue", sub: "Please read and tick each box.", Body: StepConsent },
   { title: "Lab results", sub: "Share your genotype reports so a doctor can check them before anything starts.", Body: StepLabs },
   { title: "Review and pay", sub: "", Body: StepPay },
 ];
 
+const PLAN = 2;
+const ABOUT = 4;
+const PARTNER = 6;
+/** Steps that never scroll: their content is scaled down to fit the height that is free. */
+const BOOK = 9;
+const CONSENT = 10;
+const LABS = 11;
+const FIT_STEPS = [PLAN, ABOUT, PARTNER, BOOK, CONSENT, LABS];
+
 const filled = (...v: string[]) => v.every((x) => x.trim().length > 0);
 
-function canContinue(step: number, d: BookingData, proof: ReturnType<typeof useBookingStore.getState>["proof"], packageOn: boolean) {
+function canContinue(step: number, d: BookingData, proof: ReturnType<typeof useBookingStore.getState>["proof"], packageOn: boolean, emailCode: string) {
   switch (step) {
     case 1:
       return d.product === "virtual" || (d.product === "package" && packageOn);
-    case 2:
-      return d.who === "self" || (d.who === "dependent" && d.dependentRel !== "");
+    case 2: // the plan always has a valid default
+      return true;
     case 3:
-      return fullName(d.first1, d.last1).length >= 3 && filled(d.first1, d.last1) && /^\S+@\S+\.\S+$/.test(d.email.trim()) && d.phone.replace(/\D/g, "").length >= 7;
+      return d.who === "self" || (d.who === "dependent" && d.dependentRel !== "");
     case 4:
-      return filled(d.gender1, d.yob1, d.lab) && (d.who === "dependent" || filled(d.ivf)) && !!d.geno1 && (d.who === "dependent" ? filled(d.patientFirst, d.patientLast) && fullName(d.patientFirst, d.patientLast).length >= 3 : filled(d.relationship));
+      return fullName(d.first1, d.last1).length >= 3 && filled(d.first1, d.last1) && /^\S+@\S+\.\S+$/.test(d.email.trim()) && d.phone.replace(/\D/g, "").length >= 7;
     case 5:
-      return d.who === "dependent" || (filled(d.first2, d.last2, d.gender2, d.yob2) && !!d.geno2 && fullName(d.first2, d.last2).length >= 3);
+      return filled(d.gender1, d.yob1, d.lab) && (d.who === "dependent" || filled(d.ivf)) && !!d.geno1 && (d.who === "dependent" ? filled(d.patientFirst, d.patientLast) && fullName(d.patientFirst, d.patientLast).length >= 3 : filled(d.relationship));
     case 6:
-      return filled(d.country, d.state, d.street, d.city) && !!COUNTRY_CODES[d.country];
+      return d.who === "dependent" || (filled(d.first2, d.last2, d.gender2, d.yob2) && !!d.geno2 && fullName(d.first2, d.last2).length >= 3);
     case 7:
-      return proofIsFresh(proof, d.email);
-    case 8:
-      return (
-        (d.product === "virtual" ? !!d.slotId : d.product === "package" && packageOn ? !!d.date && d.hour !== null : false) &&
-        d.consentCare &&
-        d.consentShare &&
-        d.consentAuthority
-      );
+      return filled(d.country, d.state, d.street, d.city) && !!COUNTRY_CODES[d.country];
+    case 8: // verified, or a full code is typed and the footer button will check it
+      return proofIsFresh(proof, d.email) || (!!proof && proof.verifiedAt === null && proof.email === d.email.trim().toLowerCase() && emailCode.length === 6);
+    case 9:
+      return d.product === "virtual" ? !!d.slotId : d.product === "package" && packageOn ? !!d.date && d.hour !== null : false;
+    case 10:
+      return d.consentCare && d.consentShare && d.consentAuthority;
     default:
       return true;
   }
@@ -76,12 +92,14 @@ function canContinue(step: number, d: BookingData, proof: ReturnType<typeof useB
 /** Which step a problem with a field belongs to (the API names fields like body.patient.yearOfBirth). */
 function stepForField(path: string) {
   const p = path.replace(/^body\./, "");
-  if (p.startsWith("booker") || p.startsWith("patient") || p.startsWith("relationship")) return p.startsWith("booker") ? 3 : 4;
-  if (p.startsWith("applicationType") || p.startsWith("dependentRelationship")) return 2;
-  if (p.startsWith("partner")) return 5;
-  if (p.startsWith("location")) return 6;
-  if (p.startsWith("emailVerificationId")) return 7;
-  return 8;
+  if (p.startsWith("booker") || p.startsWith("patient") || p.startsWith("relationship")) return p.startsWith("booker") ? 4 : 5;
+  if (p.startsWith("applicationType") || p.startsWith("dependentRelationship")) return 3;
+  if (p.startsWith("partner")) return 6;
+  if (p.startsWith("location")) return 7;
+  if (p.startsWith("emailVerificationId")) return 8;
+  if (/^booking\.(eggSource|includeMedication|cycles|pricingRevision)/.test(p)) return 2; // the plan
+  if (p.startsWith("consents")) return 10;
+  return 9;
 }
 
 // The booking flow as a full page (/book): the title, "% completed" and step count on top with a segmented
@@ -109,7 +127,7 @@ function setThemeColorMeta(color: string) {
 
 export default function BookingFlow() {
   const router = useRouter();
-  const { step, dir, data, next: nextStep, back: backStep, goTo, config, configState, configIssue, proof, receipt, idem, set, setConfig, setProof, setIdem, setReceipt } = useBookingStore();
+  const { step, dir, data, goTo, config, configState, configIssue, proof, receipt, idem, set, setConfig, setProof, setIdem, setReceipt } = useBookingStore();
   // Leaving for the home page: the page fades down and away first, then the home page loads and fades in.
   const [leaving, setLeaving] = useState(false);
   const goHome = (e?: { preventDefault: () => void }) => {
@@ -123,6 +141,7 @@ export default function BookingFlow() {
   // `busy` is true while the booking is being saved or the payment page is being opened.
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => useBookingStore.getState().setWorking(busy), [busy]);
   // The payment page opens in another tab. While it is open this page waits (and checks by itself); when the payment has gone through, a success screen shows here.
   const [pay, setPay] = useState<{ url: string; opened: boolean } | null>(null);
   const [checking, setChecking] = useState(false);
@@ -142,6 +161,22 @@ export default function BookingFlow() {
     void loadBookingConfig();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A plan can also arrive in the address (/book?c=2&e=own&m=1), such as a link from the pricing page. It is checked against the service's own options,
+  // and anything not offered falls back to the default. It only presets the plan; the visitor can still change it on the first step.
+  useEffect(() => {
+    if (configState !== "ready" || !config) return;
+    const st = useBookingStore.getState();
+    if (st.plan || st.receipt) return;
+    const q = new URLSearchParams(window.location.search);
+    if (!q.has("c") && !q.has("e")) return;
+    const prices = landingPricesFrom(config);
+    const p = planFromParams(Object.fromEntries(q.entries()), prices);
+    if (!p) return;
+    st.setPlan({ cycles: p.cycles, egg: p.egg, med: p.med, band: p.band });
+    if (config.packageEnabled) st.set({ product: "package" });
+    // The plan is now in the booking, so the address goes back to plain /book.
+    window.history.replaceState(null, "", window.location.pathname);
+  }, [configState, config]);
   // Once the options are in (or known to be unavailable) the loader fades away and the page shows.
   useEffect(() => {
     if (configState !== "loading") hideLoader();
@@ -180,29 +215,68 @@ export default function BookingFlow() {
   }, [step]);
 
   const scroller = useRef<HTMLDivElement>(null);
+  const fitBox = useRef<HTMLDivElement>(null);
+  // A step in FIT_STEPS is scaled down (never up) until all of it fits in the free height, whatever the screen: measured after every render and when the window changes.
+  useLayoutEffect(() => {
+    const fit = () => {
+      const box = fitBox.current;
+      const sc = scroller.current;
+      if (!box || !sc) return;
+      // Scaled with a transform (works in every browser): the box is made wider by the same factor so the text wraps as it would at full size.
+      box.style.transform = "";
+      box.style.width = "";
+      box.style.transformOrigin = "top left";
+      if (!FIT_STEPS.includes(step)) return;
+      const need = box.offsetHeight;
+      const have = sc.clientHeight;
+      if (need > have && need > 0) {
+        const z = Math.max(0.5, have / need);
+        box.style.width = `${100 / z}%`;
+        box.style.transform = `scale(${z})`;
+      }
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
   // For someone else's booking the two steps are told apart: the first is about you (the contact), the second about the patient.
+  const { prices: planPrices, cost: planCost_ } = usePlan();
   const base = STEPS[step - 1];
   const dep = data.who === "dependent";
   const cfg =
-    dep && step === 3
+    dep && step === 4
       ? { ...base, title: "Your details", sub: "You are the main contact for this booking. The patient's details come next." }
-      : dep && step === 4
+      : dep && step === 5
         ? { ...base, title: "The patient's details", sub: "Now tell us about the person this booking is for." }
-        : base;
+        : step === 8
+          ? { ...base, sub: `We'll send a 6-digit code to ${data.email.trim() || "your email"}.` }
+          : step === PLAN && planPrices?.hasAgeBands
+            ? { ...base, sub: `${base.sub} The package and medication are priced by the woman's age. We confirm the exact total when you save your booking, before you pay.` }
+            : base;
   const { Body } = cfg;
   const wide = !!cfg.wide;
-  const ok = canContinue(step, data, proof, !!config?.packageEnabled);
+  const emailCode = useBookingStore((s) => s.emailCode);
+  const ok = canContinue(step, data, proof, !!config?.packageEnabled, emailCode);
+  const verifying = step === 8 && !proofIsFresh(proof, data.email);
   const locked = !!receipt; // once the booking is saved, the details can't be changed here
 
-  // A booking for someone else has no partner step (the patient's step covers the person), so it is skipped and left out of the count.
-  const PARTNER = 5;
-  const skipPartner = data.who === "dependent";
-  const next = () => (skipPartner && step === PARTNER - 1 ? goTo(PARTNER + 1) : nextStep());
-  const back = () => (skipPartner && step === PARTNER + 1 ? goTo(PARTNER - 1) : backStep());
-  const visible = STEPS.map((s, i) => ({ s, n: i + 1 })).filter((v) => !(skipPartner && v.n === PARTNER));
+  // Steps that are left out (and out of the count): the plan step for a virtual consultation (or when the service has no package prices), and the partner step
+  // for a booking for someone else (the patient's step covers the person).
+  const skipped = (n: number) => (n === PLAN && (data.product !== "package" || !planPrices)) || (n === PARTNER && data.who === "dependent");
+  const next = () => {
+    let n = step + 1;
+    while (n < TOTAL_STEPS && skipped(n)) n++;
+    goTo(n);
+  };
+  const back = () => {
+    let n = step - 1;
+    while (n > 1 && skipped(n)) n--;
+    goTo(n);
+  };
+  const visible = STEPS.map((s, i) => ({ s, n: i + 1 })).filter((v) => !skipped(v.n));
   const shownStep = visible.findIndex((v) => v.n === step) + 1;
   const shownTotal = visible.length;
-  const label = busy ? (receipt ? "Opening payment..." : "Saving...") : step === TOTAL_STEPS ? (receipt ? `Pay ₦${(receipt.pricing.amountMinor / 100).toLocaleString("en-US")}` : "Confirm booking") : "Continue";
+  const label = busy ? (verifying ? "Checking..." : receipt ? "Opening payment..." : "Saving...") : verifying ? "Verify email" : step === TOTAL_STEPS ? (receipt ? `Pay ₦${(receipt.pricing.amountMinor / 100).toLocaleString("en-US")}` : "Confirm booking") : "Continue";
 
   // What the pill at the bottom left shows: what you chose, with the time or the price.
   const when =
@@ -216,14 +290,14 @@ export default function BookingFlow() {
     : data.product
       ? data.product === "virtual"
         ? when || (config ? `Virtual consultation · ₦${(config.virtualFeeMinor / 100).toLocaleString("en-US")}` : "Virtual consultation")
-        : when || "Full treatment package"
+        : when || (planCost_ ? `Full treatment package · about ${ngn(planCost_.total)}` : "Full treatment package")
       : "";
 
   // A problem from the booking service: say what is wrong and take the visitor to the step that fixes it.
   const handleProblem = async (r: ActionError) => {
     if (r.code === "EMAIL_NOT_VERIFIED" || r.code === "EMAIL_CODE_INVALID") {
       setProof(null);
-      goTo(7);
+      goTo(8);
       setError(r.message);
       return;
     }
@@ -239,18 +313,19 @@ export default function BookingFlow() {
       const sentRevision = config?.pricingRevision;
       const fresh = await loadConfig();
       if (fresh && data.product === "package" && sentRevision !== undefined && fresh.pricingRevision !== sentRevision) {
-        setError("Our prices were updated. Please check the new total when you press Confirm booking again.");
+        goTo(2);
+        setError("Our prices were updated. Please check your plan and the new total, then continue.");
         return;
       }
       if (fresh && sent && fresh.consentVersion !== sent) {
         set({ consentCare: false, consentShare: false, consentAuthority: false });
-        goTo(8);
+        goTo(10);
         setError("Our consent wording has changed. Please read it and agree again.");
         return;
       }
       if (data.product === "virtual") {
         set({ slotId: "", slotStartsAt: "" });
-        goTo(8);
+        goTo(9);
         setError("That time was just taken. Please choose another.");
         return;
       }
@@ -261,7 +336,7 @@ export default function BookingFlow() {
   const confirmBooking = async () => {
     if (!config) return;
     if (!proofIsFresh(proof, data.email) || !proof) {
-      goTo(7);
+      goTo(8);
       setError("Your email check has expired. Please verify your email again.");
       return;
     }
@@ -281,7 +356,13 @@ export default function BookingFlow() {
     form.append("idempotencyKey", key);
     for (const [name, f] of files) form.append(name, f, f.name);
 
+    // The AwaDoc loader covers the screen while the booking is saved, for at least a moment so it never just flashes.
+    useLoaderStore.getState().show();
+    const started = Date.now();
     const r = await registerBooking(form);
+    const left = 700 - (Date.now() - started);
+    if (left > 0) await new Promise((res) => setTimeout(res, left));
+    useLoaderStore.getState().hide();
     if (!r.ok) return handleProblem(r);
     setReceipt(r.data);
   };
@@ -374,6 +455,15 @@ export default function BookingFlow() {
 
   const onPrimary = async () => {
     setError("");
+    if (verifying) {
+      setBusy(true);
+      try {
+        if (await runEmailVerify()) next();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (step < TOTAL_STEPS) {
       next();
       return;
@@ -396,6 +486,11 @@ export default function BookingFlow() {
   // Enter goes to the next step (like pressing Continue) when the button is available. Enter on a button, link, list or text area keeps its own job,
   // and nothing happens while a pop-up (such as the data protection modal) is open.
   const primaryRef = useRef({ go: onPrimary, can: false });
+  useEffect(() => {
+    const pay = () => primaryRef.current.can && void primaryRef.current.go();
+    window.addEventListener("booking:pay", pay);
+    return () => window.removeEventListener("booking:pay", pay);
+  }, []);
   primaryRef.current = { go: onPrimary, can: ok && !busy && configState === "ready" };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -481,7 +576,7 @@ export default function BookingFlow() {
       </header>
 
       <div className="book-rise min-h-0 flex-1 px-6 pt-4 pb-6 max-sm:px-3 max-sm:pb-3" style={{ animationDelay: "80ms" }}>
-      <div className="mx-auto grid h-full w-full max-w-7xl grid-cols-[minmax(0,1fr)_320px] grid-rows-[minmax(0,1fr)] gap-6 max-lg:grid-cols-1">
+      <div className={`mx-auto grid h-full w-full max-w-7xl ${step === TOTAL_STEPS ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_320px]"} grid-rows-[minmax(0,1fr)] gap-6 max-lg:grid-cols-1`}>
         <section className="flex min-h-0 flex-col rounded-[20px] bg-card p-[clamp(1rem,3.2vh,2rem)] max-sm:p-5" aria-labelledby="book-title">
           {/* Step count and the segmented bar: done segments go back when tapped. */}
           <div className="flex shrink-0 items-baseline justify-between gap-3">
@@ -510,14 +605,15 @@ export default function BookingFlow() {
           </ol>
 
           {/* Only this middle part scrolls, and only when a step is taller than the screen; the step count and the buttons stay in view. */}
-          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto scrollbar-none [&::-webkit-scrollbar]:hidden">
+          <div ref={scroller} className={`min-h-0 flex-1 scrollbar-none [&::-webkit-scrollbar]:hidden ${FIT_STEPS.includes(step) ? "overflow-hidden" : "overflow-y-auto"}`}>
+          <div ref={fitBox} className="-mx-1 px-1 pb-4">
           <h1 id="book-title" className="mt-[clamp(0.75rem,3vh,2rem)] mb-0 font-heading text-[clamp(1.5rem,min(1.15rem+1.2vw,4.6vh),2.25rem)] leading-[1.1] font-semibold tracking-tight ">
             {cfg.title}
           </h1>
           {/* `@container` lets fields go two-up based on the space they have, not the screen's width. */}
           <div className="@container mt-3">
             <div key={step} className={`book-page flex flex-col gap-2.5 ${dir === "back" ? "back" : ""}`}>
-              {cfg.sub && <p className="m-0 max-w-[44em] text-fl-lead leading-relaxed text-muted">{cfg.sub}</p>}
+              {cfg.sub && <p className={`m-0 max-w-[44em] leading-relaxed text-muted ${step === PLAN ? "text-[clamp(0.75rem,0.62rem+0.45vw,0.9375rem)] leading-snug" : "text-fl-lead"}`}>{cfg.sub}</p>}
               <div className="mt-1 flex flex-col *:gap-6!">
                 {configState === "unavailable" ? (
                   <Notice>
@@ -536,8 +632,9 @@ export default function BookingFlow() {
             </div>
           </div>
           </div>
+          </div>
 
-          <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-t border-line pt-3 max-sm:flex-col-reverse max-sm:items-stretch">
+          <div className={`mt-3 shrink-0 items-center justify-between gap-3 border-t border-line pt-3 max-sm:flex-col-reverse max-sm:items-stretch ${step === TOTAL_STEPS && receipt ? "hidden" : "flex"}`}>
             {step > 1 && !locked ? (
               <button
                 type="button"
@@ -550,7 +647,13 @@ export default function BookingFlow() {
             ) : (
               <span className="max-sm:hidden" />
             )}
-            <button
+            <div className="flex items-center gap-5 max-sm:flex-col-reverse max-sm:items-stretch max-sm:gap-2">
+              {step === LABS && !data.report1 && !data.report2 && (
+                <button type="button" onClick={next} disabled={busy} className="h-[clamp(2.5rem,6vh,3rem)] cursor-pointer px-2 text-fl-lead font-semibold text-accent transition-colors hover:text-brand-hover disabled:opacity-40 max-sm:w-full">
+                  Skip for now
+                </button>
+              )}
+              <button
               type="button"
               disabled={!ok || busy || configState !== "ready"}
               onClick={onPrimary}
@@ -558,19 +661,42 @@ export default function BookingFlow() {
             >
               {busy && <span aria-hidden="true" className="size-[1.1em] animate-spin rounded-full border-2 border-current/30 border-t-current motion-reduce:animate-none" />}
               <span className="truncate">{label}</span>
-            </button>
+              </button>
+            </div>
           </div>
         </section>
 
-        {/* Summary aside: what you have chosen so far and how far along you are. */}
-        <aside aria-label="Booking summary" className="h-fit rounded-[20px] bg-card p-6 max-lg:hidden">
-          <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-muted uppercase">Your booking</p>
-          <p className="mt-3 mb-0 font-heading text-fl-lead leading-tight font-semibold">{summary || "Nothing chosen yet"}</p>
-          <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-line">
-            <span className="block h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-2 mb-0 text-fl-kicker text-muted">{pct}% done</p>
+        {/* Summary aside: what you have chosen so far. The last step (review and pay) shows all of it already, so the aside is left out there. */}
+        {step !== TOTAL_STEPS && (
+        <aside aria-label="Booking summary" className="min-h-0 overflow-hidden rounded-[20px] bg-card p-6 text-[min(1rem,calc((100dvh-11rem)/27))] max-lg:hidden">
+          <p className="m-0 text-[0.75em] font-semibold tracking-[0.08em] text-muted uppercase">Your booking</p>
+          {data.product === "package" && planCost_ && !receipt ? (
+            <>
+              <dl className="mt-[1.2em] mb-0 grid gap-[1em]">
+                {[
+                  ["Service", "Full treatment package"],
+                  ["Cycles", `${planCost_.cycles}${planCost_.discountBps ? ` · save ${planCost_.discountBps / 100}%` : ""}`],
+                  ...(planPrices?.eggs.length ? [["Eggs", planCost_.egg?.name ?? "—"]] : []),
+                  ["Medication", data.product === "package" && useBookingStore.getState().plan?.med ? `Yes, age ${planCost_.band.label}` : "Not included"],
+                  ["Requested date", when || "Suggest a date"],
+                ].map(([k, v]) => (
+                  <div key={k} className="grid gap-[0.3em]">
+                    <dt className="text-[0.8em] text-muted">{k}</dt>
+                    <dd className={`m-0 text-[0.95em] font-semibold ${v === "Suggest a date" ? "text-muted" : ""}`}>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="mt-[1.4em] flex items-baseline justify-between gap-3 border-t border-line pt-[1.2em]">
+                <span className="text-[0.95em] font-semibold">Total</span>
+                <span className="font-heading text-[1.1em] font-semibold tabular-nums">{ngn(planCost_.total)}</span>
+              </div>
+              <p className="mt-[0.6em] mb-0 text-[0.8em] text-muted">Estimate. Charged once, at the last step.</p>
+            </>
+          ) : (
+            <p className="mt-[0.9em] mb-0 font-heading text-[1.1em] leading-tight font-semibold">{summary || "Nothing chosen yet"}</p>
+          )}
         </aside>
+        )}
       </div>
       </div>
       {pay && <PaymentWaiting url={pay.url} opened={pay.opened} checking={checking} onCheck={() => void checkPaid()} onClose={() => setPay(null)} />}

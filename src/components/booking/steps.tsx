@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LuCheck, LuChevronDown, LuChevronLeft, LuChevronRight, LuTrash2 } from "react-icons/lu";
+import { createPortal } from "react-dom";
+import { LuCalendarDays, LuCheck, LuChevronDown, LuChevronLeft, LuChevronRight, LuClock, LuCreditCard, LuLock, LuMail, LuShieldCheck, LuTrash2, LuUpload, LuUsers } from "react-icons/lu";
 import DataProtectionModal from "@/components/DataProtectionModal";
 import { getSlots, sendEmailCode, verifyEmailCode } from "@/app/actions/imsa";
 import {
@@ -18,12 +19,14 @@ import {
   watLabel,
   watParts,
   watToday,
+  weekdayOf,
 } from "@/lib/imsa/map";
 import type { ImsaConfig, Slot } from "@/lib/imsa/types";
 import { appointmentDayOff } from "@/lib/imsa/availability";
 import { useLoaderStore } from "@/store/useLoaderStore";
 import { proofIsFresh, useBookingStore, type Genotype } from "@/store/useBookingStore";
 import { chosen, Field, inputBase, Notice, SelectInput, Tick, TextInput } from "@/components/booking/fields";
+import { ngn, StepPlan, usePlan } from "@/components/booking/PlanPicker";
 
 /** An amount from the booking service (kobo, which is 1/100 of a naira) shown as naira. This is the amount actually charged. */
 export function Naira({ minor }: { minor: number }) {
@@ -85,6 +88,7 @@ function GenotypePicker({ label, value, onPick }: { label: string; value: Genoty
         }}
         options={GENOTYPES.map(GENOTYPE_LABEL)}
         placeholder="Select a genotype"
+        drop="down"
       />
     </Field>
   );
@@ -134,28 +138,36 @@ export function StepWho() {
 // Step 2: who you are and how to reach you. Step 3: the health details. They are two short steps so neither needs scrolling.
 export function StepAbout() {
   const { data, set } = useBookingStore();
+  const { prices } = usePlan();
   const mine = data.who === "dependent" ? "Your " : "";
   return (
     <div className="grid gap-4">
+      {data.product === "package" && prices?.hasAgeBands && (
+        <Notice>
+          {data.who === "dependent"
+            ? "For the full package, the price depends on the patient's age. You'll add it on the next step, so we can show the right price before you pay."
+            : "Medication is priced by the female partner's age. If her age doesn't match the band in your plan, we'll update the price before you pay."}
+        </Notice>
+      )}
       <div className="grid gap-3 @min-[401px]:grid-cols-2">
         <Field label={`${mine}first name`.replace(/^f/, "F")} required>
-          <TextInput value={data.first1} onChange={(e) => set({ first1: e.target.value })} placeholder="e.g. Jane" autoComplete="given-name" maxLength={70} />
+          <TextInput value={data.first1} onChange={(e) => set({ first1: e.target.value })} placeholder="e.g. Jane" autoComplete="given-name" maxLength={70} className="h-14!" />
         </Field>
         <Field label={`${mine}last name`.replace(/^l/, "L")} required>
-          <TextInput value={data.last1} onChange={(e) => set({ last1: e.target.value })} placeholder="e.g. Doe" autoComplete="family-name" maxLength={70} />
+          <TextInput value={data.last1} onChange={(e) => set({ last1: e.target.value })} placeholder="e.g. Doe" autoComplete="family-name" maxLength={70} className="h-14!" />
         </Field>
       </div>
       <div className="grid items-start gap-3 @min-[401px]:grid-cols-2">
-        <Field label="Email address" required hint="We'll send a code to this address to check it's yours. Your booking details and receipt are sent here.">
-          <TextInput type="email" value={data.email} onChange={(e) => set({ email: e.target.value })} placeholder="you@example.com" autoComplete="email" maxLength={254} />
+        <Field label="Email address" required>
+          <TextInput type="email" value={data.email} onChange={(e) => set({ email: e.target.value })} placeholder="you@example.com" autoComplete="email" maxLength={254} className="h-14!" />
         </Field>
         <div className="grid min-w-0 gap-1.25">
           <span className="text-micro text-muted">
             WhatsApp number<span className="text-[#e5532d]"> *</span>
           </span>
           <div className="grid grid-cols-[116px_1fr] gap-2">
-            <SelectInput aria-label="Country code" value={data.dial} onChange={(v) => set({ dial: v })} options={DIAL_CODES} placeholder="+" className="w-29" optionIcon={dialFlagIcon} />
-            <TextInput type="tel" inputMode="tel" value={data.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="803 000 0000" autoComplete="tel-national" aria-label="WhatsApp number" maxLength={20} />
+            <SelectInput aria-label="Country code" value={data.dial} onChange={(v) => set({ dial: v })} options={DIAL_CODES} placeholder="+" className="w-29 h-14!" optionIcon={dialFlagIcon} />
+            <TextInput type="tel" inputMode="tel" value={data.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="803 000 0000" autoComplete="tel-national" aria-label="WhatsApp number" maxLength={20} className="h-14!" />
           </div>
         </div>
       </div>
@@ -238,10 +250,60 @@ function odds(g1: Genotype, g2: Genotype) {
   return Object.entries(tally);
 }
 
+function OddsModal({ result, geno1, geno2, onClose }: { result: [string, number][]; geno1: string; geno2: string; onClose: () => void }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return createPortal(
+    <div className="booking-scope fixed inset-0 z-80 grid place-items-center p-4 font-sans text-ink">
+      <div aria-hidden="true" onClick={onClose} className="book-fade absolute inset-0 bg-[#07110c]/45 backdrop-blur-[3px]" />
+      <div role="dialog" aria-modal="true" aria-labelledby="odds-title" className="odds-pop relative w-full max-w-[26rem] rounded-3xl bg-card p-[clamp(1.25rem,3dvh,1.75rem)] shadow-[0_30px_70px_-20px_rgba(0,40,30,0.55)]">
+        <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-accent uppercase">
+          {geno1} and {geno2}
+        </p>
+        <h2 id="odds-title" className="m-0 mt-1 font-heading text-[1.5rem] leading-tight font-semibold tracking-tight">
+          Odds for each pregnancy
+        </h2>
+        <ul className="m-0 mt-4 grid list-none gap-2.5 p-0">
+          {result.map(([geno, pct]) => (
+            <li key={geno} className="grid gap-2 rounded-2xl bg-band p-3.5">
+              <span className="flex items-center justify-between gap-3">
+                <span className="text-hero-sub">
+                  <strong className="font-semibold">{geno}</strong> <span className="text-muted">· {GENO_NAME[geno]}</span>
+                </span>
+                <span className="font-heading text-[1.25rem] font-bold text-accent tabular-nums">{pct}%</span>
+              </span>
+              <span className="block h-1.5 overflow-hidden rounded-full bg-line">
+                <span className="block h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+              </span>
+            </li>
+          ))}
+        </ul>
+        <button type="button" onClick={onClose} autoFocus className="mt-5 h-12 w-full cursor-pointer rounded-full bg-brand text-btn font-semibold text-white transition-colors hover:bg-brand-hover">
+          Got it
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function StepPartner() {
   const { data, set } = useBookingStore();
   const years = useMemo(() => birthYears(), []);
   const result = data.geno1 && data.geno2 ? odds(data.geno1, data.geno2) : null;
+  // The odds pop up as a window as soon as both genotypes are chosen (once for each pair); "See the odds" opens it again.
+  const pair = `${data.geno1}-${data.geno2}`;
+  const [seen, setSeen] = useState("");
+  const [again, setAgain] = useState(false);
+  const oddsOpen = !!result && (seen !== pair || again);
+  const setOddsOpen = (v: boolean) => (v ? setAgain(true) : closeOdds());
+  const closeOdds = () => {
+    setSeen(pair);
+    setAgain(false);
+  };
   return (
     <div className="grid gap-[calc(22*var(--u))]">
       <div className="grid gap-3 @min-[401px]:grid-cols-2">
@@ -262,21 +324,13 @@ export function StepPartner() {
       </div>
       <GenotypePicker label="Partner's genotype" value={data.geno2} onPick={(g) => set({ geno2: g })} />
       {result && (
-        <div className="noura-msg rounded-[10px] border border-brand/40 bg-brand/8 p-[1em]">
-          <div className="mb-[0.6em] text-hero-sub font-semibold">Odds for each pregnancy</div>
-          <ul className="grid gap-[0.4em] text-hero-sub">
-            {result.map(([geno, pct]) => (
-              <li key={geno} className="flex items-center justify-between gap-3">
-                <span>
-                  <strong className="font-semibold">{geno}</strong> <span className="text-muted">· {GENO_NAME[geno]}</span>
-                </span>
-                <span className="font-bold text-accent">{pct}%</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <>
+          <button type="button" onClick={() => setOddsOpen(true)} className="w-fit cursor-pointer text-hero-sub font-semibold text-accent underline underline-offset-4">
+            See the odds for each pregnancy
+          </button>
+          {oddsOpen && <OddsModal result={result} geno1={data.geno1} geno2={data.geno2} onClose={closeOdds} />}
+        </>
       )}
-      <Notice>The full package price depends on the woman&apos;s age, so we use the woman&apos;s year of birth. You&apos;ll see the exact price before you pay.</Notice>
     </div>
   );
 }
@@ -314,10 +368,13 @@ export function StepLocation() {
 
 const RESEND_SECONDS = 60;
 
+// The footer's "Verify email" button checks the code through this: the step registers its check here while it is on screen.
+let verifyNow: (() => Promise<boolean>) | null = null;
+export const runEmailVerify = () => (verifyNow ? verifyNow() : Promise.resolve(false));
+
 export function StepVerify() {
-  const { data, proof, setProof } = useBookingStore();
+  const { data, proof, setProof, goTo, emailCode: code, setEmailCode: setCode } = useBookingStore();
   const email = data.email.trim().toLowerCase();
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"send" | "verify" | null>(null);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -355,23 +412,35 @@ export function StepVerify() {
     setProof({ email, id: r.data.verificationId, sentAt: Date.now(), verifiedAt: null });
   }
 
-  async function verify() {
-    if (!forThisEmail || code.length !== 6) return;
+  // Returns true when the code was accepted (the footer button then moves on).
+  async function verify(): Promise<boolean> {
+    const st = useBookingStore.getState();
+    const cur = st.proof && st.proof.email === email ? st.proof : null;
+    if (!cur || cur.verifiedAt !== null || st.emailCode.length !== 6) return false;
     setBusy("verify");
     setError("");
-    const r = await verifyEmailCode(forThisEmail.id, email, code);
+    const r = await verifyEmailCode(cur.id, email, st.emailCode);
     setBusy(null);
     if (!r.ok) {
-      setError(r.message);
+      setError(r.code === "EMAIL_CODE_INVALID" ? "That code doesn't match. Check the latest email and try again." : r.message);
       if (r.code === "EMAIL_CODE_INVALID") setCode("");
-      return;
+      return false;
     }
     if (!r.data.verified) {
-      setError("That code isn't right. Please check it and try again.");
-      return;
+      setError("That code doesn't match. Check the latest email and try again.");
+      return false;
     }
-    setProof({ ...forThisEmail, id: r.data.verificationId, verifiedAt: Date.now() });
+    setProof({ ...cur, id: r.data.verificationId, verifiedAt: Date.now() });
+    return true;
   }
+  const verifyRef = useRef(verify);
+  verifyRef.current = verify;
+  useEffect(() => {
+    verifyNow = () => verifyRef.current();
+    return () => {
+      verifyNow = null;
+    };
+  }, []);
 
   if (verified)
     return (
@@ -385,68 +454,69 @@ export function StepVerify() {
             <span className="text-muted">{email}</span>
           </span>
         </div>
-        <Notice>This check stays valid for 15 minutes. Continue to choose how you&apos;d like to book.</Notice>
+        <Notice>This check stays valid for 15 minutes.</Notice>
       </div>
     );
 
   return (
-    <div className="grid gap-[calc(18*var(--u))]">
-      <p className="text-hero-sub leading-relaxed text-muted">
-        We&apos;ll email a six digit code to <strong className="font-semibold text-ink">{email}</strong> to check the address is yours.
-      </p>
+    <div className="grid gap-[calc(16*var(--u))]">
       {expired && <Notice>Your email check has expired. Please ask for a new code.</Notice>}
 
       {sent ? (
-        <div className="grid gap-[calc(12*var(--u))]">
-          <Field label="Six digit code" required>
+        <>
+          <p className="m-0 flex items-center gap-2.5 rounded-xl bg-tint px-3.5 py-3 text-hero-sub font-medium text-accent">
+            <LuMail aria-hidden="true" className="size-4 shrink-0" />
+            Code sent. Check your inbox and spam folder.
+          </p>
+          <label className="grid gap-2 text-hero-sub font-semibold text-ink">
+            6-digit code
             <input
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              onKeyDown={(e) => e.key === "Enter" && verify()}
+              onChange={(e) => {
+                setCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                setError("");
+              }}
               inputMode="numeric"
               autoComplete="one-time-code"
-              aria-label="Six digit code"
-              placeholder="000000"
               maxLength={6}
-              className={`${inputBase} px-3 text-center font-mono tracking-[0.5em]`}
+              placeholder="••••••"
+              aria-invalid={!!error}
+              className={`h-16 w-full max-w-80 rounded-2xl border-2 bg-bg px-5 font-mono text-[1.75rem] font-semibold tracking-[0.5em] text-ink outline-none transition-colors placeholder:text-muted/50 focus:border-brand ${error ? "border-[#b23a3f]" : "border-ink/15"}`}
             />
-          </Field>
-          <div className="flex flex-wrap items-center gap-[calc(12*var(--u))]">
-            <button
-              type="button"
-              onClick={verify}
-              disabled={code.length !== 6 || busy !== null}
-              className="h-11 cursor-pointer rounded-full bg-ink px-6 text-btn font-semibold text-bg transition-colors hover:bg-brand hover:text-[#07110c] disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted/60"
-            >
-              {busy === "verify" ? "Checking..." : "Verify"}
+          </label>
+          {error && (
+            <p role="alert" className="m-0 text-hero-sub font-medium text-[#b23a3f]">
+              {error}
+            </p>
+          )}
+          <p className="m-0 text-hero-sub text-muted">
+            Didn&apos;t get it?{" "}
+            <button type="button" onClick={send} disabled={wait > 0 || busy !== null} className="cursor-pointer font-semibold text-accent disabled:cursor-not-allowed disabled:text-muted">
+              {busy === "send" ? "Sending..." : wait > 0 ? `Resend code in ${wait}s` : "Resend code"}
             </button>
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={send}
-              disabled={wait > 0 || busy !== null}
-              className="cursor-pointer text-hero-sub font-semibold text-accent underline underline-offset-4 disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
+              disabled={busy !== null}
+              className="inline-flex h-12 cursor-pointer items-center rounded-full bg-brand px-6 text-btn font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busy === "send" ? "Sending..." : wait > 0 ? `Send a new code in ${wait}s` : "Send a new code"}
+              {busy === "send" ? "Sending..." : "Send code"}
+            </button>
+            <button type="button" onClick={() => goTo(4)} className="inline-flex h-12 cursor-pointer items-center px-4 text-btn font-semibold text-accent">
+              Change email
             </button>
           </div>
-          <p className="text-hero-sub leading-snug text-muted">The code lasts about 10 minutes. Check your spam folder if it doesn&apos;t arrive.</p>
-        </div>
-      ) : (
-        <div>
-          <button
-            type="button"
-            onClick={send}
-            disabled={busy !== null}
-            className="h-11 cursor-pointer rounded-full bg-ink px-6 text-btn font-semibold text-bg transition-colors hover:bg-brand hover:text-[#07110c] disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted/60"
-          >
-            {busy === "send" ? "Sending..." : "Send code"}
-          </button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-hero-sub leading-snug text-[#b23a3f]">
-          {error}
-        </p>
+          {error && (
+            <p role="alert" className="m-0 text-hero-sub font-medium text-[#b23a3f]">
+              {error}
+            </p>
+          )}
+        </>
       )}
     </div>
   );
@@ -735,8 +805,11 @@ export function packageDayOff(iso: string, c: ImsaConfig) {
 
 export function StepService() {
   const { data, set, config } = useBookingStore();
+  const { prices } = usePlan();
   if (!config) return null;
-  const pkg = config.packages.find((p) => p.id === config.defaultPackageId) ?? config.packages[0];
+  const pkg =config.packages.find((p) => p.id === config.defaultPackageId) ?? config.packages[0];
+  // "From" price: the default package with the first egg option, per cycle (the config's package lines do not include IVF).
+  const fromMinor = prices && prices.eggs.length ? Math.round(prices.packageNgn * 100) : config.fullPackageFeeMinor;
   const products = [
     {
       id: "virtual" as const,
@@ -755,7 +828,7 @@ export function StepService() {
     {
       id: "package" as const,
       title: "Full treatment package",
-      price: pkg ? <Naira minor={config.fullPackageFeeMinor} /> : null,
+      price: pkg ? <Naira minor={fromMinor} /> : null,
       sub: "Counselling, IVF and embryo testing (PGT-M) at IMSA, Abuja.",
       hint: "Price depends on age. Our team confirms your date",
       off: !config.packageEnabled,
@@ -823,7 +896,7 @@ export function StepBook() {
   const { data, set, config } = useBookingStore();
   const slots = useSlots();
   const narrow = useNarrow();
-  // On a phone: first the date, then (sliding in) the time and the consents.
+  // On a phone: first the date, then (sliding in) the time.
   const [panel, setPanel] = useState<"date" | "time">(() => (data.product === "virtual" ? (data.slotId ? "time" : "date") : data.date ? "time" : "date"));
   const [vday, setVday] = useState(() => (data.slotStartsAt ? watParts(data.slotStartsAt).day : ""));
   if (!config) return null;
@@ -907,24 +980,30 @@ export function StepBook() {
         </section>
       )}
 
-      {showTime && (
-        <section className="grid gap-[calc(10*var(--u))]">
-          <h3 className="font-heading text-hero-sub font-semibold">
-            Consent<span className="text-[#e5532d]"> *</span>
-          </h3>
-          <Toggle on={data.consentCare} onChange={(v) => set({ consentCare: v })}>
-            AwaDoc may process our genotype and health information to support our care.
-          </Toggle>
-          <Toggle on={data.consentShare} onChange={(v) => set({ consentShare: v })}>
-            AwaDoc may share our file with IMSA.
-          </Toggle>
-          <Toggle on={data.consentAuthority} onChange={(v) => set({ consentAuthority: v })}>
-            I have the authority to make this booking, and my partner knows I&apos;m booking for us.
-          </Toggle>
-          <DataProtectionModal className="flex w-fit cursor-pointer items-center gap-[0.5em] text-hero-sub font-semibold text-accent underline underline-offset-4">Read how we protect your data</DataProtectionModal>
-        </section>
-      )}
     </div>
+  );
+}
+
+// The consents are their own step, after the date and time.
+export function StepConsent() {
+  const { data, set } = useBookingStore();
+  return (
+    // The text and boxes are sized from one font size that follows the free screen height, so all of it stays in view.
+    <section className="grid gap-[0.7em] text-[min(1rem,calc((100dvh-23rem)/24))] max-md:text-[min(1rem,calc((100dvh-25rem)/32))] [&_button]:text-[1em] [&_h3]:text-[1em]">
+      <h3 className="font-heading font-semibold">
+        Consent<span className="text-[#e5532d]"> *</span>
+      </h3>
+      <Toggle on={data.consentCare} onChange={(v) => set({ consentCare: v })}>
+        AwaDoc may process our genotype and health information to support our care.
+      </Toggle>
+      <Toggle on={data.consentShare} onChange={(v) => set({ consentShare: v })}>
+        AwaDoc may share our file with IMSA.
+      </Toggle>
+      <Toggle on={data.consentAuthority} onChange={(v) => set({ consentAuthority: v })}>
+        I have the authority to make this booking, and my partner knows I&apos;m booking for us.
+      </Toggle>
+      <DataProtectionModal className="flex w-fit cursor-pointer items-center gap-[0.5em] text-[0.95em] font-semibold text-accent underline underline-offset-4">Read how we protect your data</DataProtectionModal>
+    </section>
   );
 }
 
@@ -937,6 +1016,7 @@ const fileSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.r
 function UploadTile({ name, file, onPick }: { name: string; file: File | null; onPick: (f: File | null) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
+  const [over, setOver] = useState(false);
 
   const choose = (f?: File) => {
     if (!f) return;
@@ -947,9 +1027,10 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
     onPick(f);
   };
   const isPdf = !!file && /\.pdf$/i.test(file.name);
+  const initial = (name.trim()[0] ?? "?").toUpperCase();
 
   return (
-    <div className="grid content-start gap-[calc(6*var(--u))]">
+    <div className="grid min-w-0 content-start gap-[0.7em] rounded-2xl border border-line bg-band p-[0.9em]">
       <input
         ref={ref}
         type="file"
@@ -961,10 +1042,19 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
           e.target.value = "";
         }}
       />
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-[0.6em]">
+          <span aria-hidden="true" className="grid size-[1.9em] shrink-0 place-items-center rounded-full bg-tint text-[0.8em] font-bold text-accent">
+            {initial}
+          </span>
+          <span className="truncate text-[0.95em] font-semibold">{name}&apos;s report</span>
+        </span>
+        <span className={`shrink-0 text-[0.8em] font-semibold ${file ? "text-accent" : "text-muted"}`}>{file ? "Added" : "Not added"}</span>
+      </div>
       {file ? (
-        <div className={`flex min-h-[calc(84*var(--u))] items-center gap-[0.9em] rounded-[10px] border p-[0.9em] text-hero-sub ${chosen}`}>
-          <span className={`flex size-[2.6em] shrink-0 items-center justify-center rounded-lg text-hero-sub font-bold ${isPdf ? "bg-[#fdecec] text-[#b23a3f]" : "bg-brand/15 text-accent"}`}>{isPdf ? "PDF" : "IMG"}</span>
-          <span className="min-w-0 flex-1">
+        <div className={`flex items-center gap-[0.8em] rounded-xl border p-[0.8em] ${chosen}`}>
+          <span className={`flex size-[2.4em] shrink-0 items-center justify-center rounded-lg text-[0.8em] font-bold ${isPdf ? "bg-[#fdecec] text-[#b23a3f]" : "bg-brand/15 text-accent"}`}>{isPdf ? "PDF" : "IMG"}</span>
+          <span className="min-w-0 flex-1 text-[0.9em]">
             <span className="block truncate font-semibold text-ink">{file.name}</span>
             <span className="block text-muted">{fileSize(file.size)}</span>
           </span>
@@ -978,42 +1068,77 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={() => ref.current?.click()}
-          className="flex min-h-[calc(84*var(--u))] w-full cursor-pointer items-center gap-[0.9em] rounded-[10px] border border-dashed border-ink/25 bg-bg p-[0.9em] text-left text-hero-sub transition-colors hover:border-brand hover:bg-brand/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setOver(false);
+            choose(e.dataTransfer.files?.[0]);
+          }}
+          className={`grid justify-items-center gap-[0.35em] rounded-xl border border-dashed px-[0.8em] py-[1em] text-center transition-colors ${over ? "border-brand bg-brand/10" : "border-ink/25 bg-card"}`}
         >
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-semibold">{name}&apos;s report</span>
-            <span className="block truncate text-muted">Tap to choose a photo or PDF</span>
+          <span aria-hidden="true" className="grid size-[2.3em] place-items-center rounded-lg bg-tint text-accent">
+            <LuUpload className="size-[1.1em]" />
           </span>
-        </button>
+          <span className="text-[0.9em] font-semibold">
+            <span className="max-md:hidden">Drop a file here or browse</span>
+            <span className="hidden max-md:inline">Tap to add a photo or PDF</span>
+          </span>
+          <span className="text-[0.8em] text-muted">PDF, JPG or PNG · up to 20 MB</span>
+          <button
+            type="button"
+            onClick={() => ref.current?.click()}
+            className="mt-[0.3em] inline-flex h-[2.5em] cursor-pointer items-center rounded-full bg-[#0a0d12] px-[1.3em] text-[0.9em] font-semibold text-white transition-colors hover:bg-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 in-data-[theme=dark]:bg-[#f2f4f7] in-data-[theme=dark]:text-[#0a0d12]"
+          >
+            Choose file
+          </button>
+        </div>
       )}
-      {error && <em className="text-hero-sub not-italic text-[#b23a3f]">{error}</em>}
+      {error && <em className="text-[0.85em] not-italic text-[#b23a3f]">{error}</em>}
     </div>
   );
 }
 
 export function StepLabs() {
   const { data, set, config } = useBookingStore();
+  const added = [data.report1, data.report2].filter(Boolean).length;
 
   return (
-    <div className="grid gap-[calc(18*var(--u))]">
+    // One font size that follows the free screen height, so the whole step stays in view.
+    <div className="grid gap-[0.9em] text-[min(1rem,calc((100dvh-22rem)/21))] max-md:text-[min(1rem,calc((100dvh-25rem)/31))]">
       {config?.reportsAvailable ? (
-        <section className="grid gap-[calc(12*var(--u))]">
-          <h3 className="flex flex-wrap items-center gap-[0.6em] font-heading text-hero-sub font-semibold">
-            Genotype lab reports
-            <span className="rounded-full border border-ink/10 px-[0.7em] py-[0.1em] text-hero-sub font-normal text-muted">Recommended</span>
-          </h3>
-          <div className="grid gap-[calc(10*var(--u))] @min-[401px]:grid-cols-2">
-            <UploadTile name={data.first1.trim() || "Your"} file={data.report1} onPick={(f) => set({ report1: f })} />
-            <UploadTile name={data.first2.trim() || "Partner's"} file={data.report2} onPick={(f) => set({ report2: f })} />
-          </div>
-          <p className="text-hero-sub leading-relaxed text-muted">
-            Photo or PDF of a haemoglobin electrophoresis or HPLC report, up to 20 MB each. Only our care team can open them. No report yet? Skip this; we&apos;ll arrange your test.
+        <>
+          <section className="grid gap-[0.6em]">
+            <div className="flex flex-wrap items-center justify-between gap-x-[1em] gap-y-[0.4em]">
+              <h3 className="m-0 flex flex-wrap items-center gap-[0.6em] font-heading text-[1em] font-semibold">
+                Genotype lab reports
+                <span className="rounded-full bg-tint px-[0.7em] py-[0.15em] text-[0.8em] font-semibold text-accent">Recommended</span>
+              </h3>
+              <span className="flex items-center gap-[0.6em] text-[0.8em] text-muted">
+                <span aria-hidden="true" className="block h-[0.4em] w-[4.5em] overflow-hidden rounded-full bg-line">
+                  <span className="block h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${(added / 2) * 100}%` }} />
+                </span>
+                {added} of 2 added
+              </span>
+            </div>
+            <p className="m-0 text-[0.85em] text-muted">Haemoglobin electrophoresis or HPLC result for each partner</p>
+            <div className="grid gap-[0.7em] md:grid-cols-2">
+              <UploadTile name={data.first1.trim() || "Your"} file={data.report1} onPick={(f) => set({ report1: f })} />
+              <UploadTile name={data.first2.trim() || "Partner"} file={data.report2} onPick={(f) => set({ report2: f })} />
+            </div>
+          </section>
+          <p className="m-0 flex items-center gap-[0.6em] rounded-xl bg-tint px-[0.9em] py-[0.6em] text-[0.85em] text-muted">
+            <LuLock aria-hidden="true" className="size-[1.1em] shrink-0 text-accent" />
+            <span>
+              Only our care team can open your reports.{" "}
+              <DataProtectionModal className="inline cursor-pointer font-semibold text-accent underline underline-offset-4">How we protect them</DataProtectionModal>
+            </span>
           </p>
-          <DataProtectionModal className="flex w-fit cursor-pointer items-center gap-[0.5em] text-hero-sub font-semibold text-accent underline underline-offset-4">How we protect your reports</DataProtectionModal>
-        </section>
+        </>
       ) : (
         <Notice>Uploading reports isn&apos;t available right now. You can continue without them and share your reports with our team later.</Notice>
       )}
@@ -1023,110 +1148,197 @@ export function StepLabs() {
 
 // ---- Step 7: review and pay ----------------------------------------------------------------
 
+function PayCard({ icon, title, onEdit, rows }: { icon: ReactNode; title: string; onEdit?: () => void; rows: [string, string][] }) {
+  return (
+    <section className="grid h-full min-w-0 grid-rows-[auto_1fr] gap-3 rounded-2xl border border-line bg-card p-4">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="m-0 flex items-center gap-2 font-heading text-hero-sub font-semibold">
+          <span className="grid size-6 place-items-center rounded-md bg-tint text-accent">{icon}</span>
+          {title}
+        </h3>
+        {onEdit && (
+          <button type="button" onClick={onEdit} className="cursor-pointer text-fl-kicker font-semibold text-accent hover:underline">
+            Edit
+          </button>
+        )}
+      </div>
+      <dl className="m-0 grid content-start gap-2 text-fl-small">
+        {rows.map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] items-baseline gap-x-4">
+            <dt className="text-muted">{k}</dt>
+            <dd className="m-0 text-right font-semibold wrap-break-word">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function StepPay() {
-  const { data, receipt, config } = useBookingStore();
-  const couple = `${data.first1.trim() || "—"} & ${data.first2.trim() || "—"}`;
+  const { data, receipt, config, goTo, working } = useBookingStore();
+  const { cost, plan } = usePlan();
+  const virtual = data.product === "virtual";
+  const pricing = receipt?.pricing;
+  const po = pricing?.packageSelection?.purchaseOptions;
   const when =
-    data.product === "virtual" && data.slotStartsAt
+    virtual && data.slotStartsAt
       ? watLabel(data.slotStartsAt)
       : data.date && data.hour !== null
         ? `${dayLabel(data.date)}, ${formatTime(data)} (West Africa Time)`
         : "—";
-  const what = data.product === "virtual" ? "Virtual consultation" : "Full treatment package";
-  const files = [data.report1, data.report2].filter((f): f is File => !!f);
-  const pricing = receipt?.pricing;
-  const sel = pricing?.packageSelection;
+  const what = virtual ? "Virtual counselling" : "Full treatment package";
+  const contact = `${data.first1.trim()} ${data.last1.trim()}`.trim() || "—";
+  const estimate = !pricing && !virtual;
+  const toMinor = (n: number) => Math.round(n * 100);
 
-  return (
-    <div className="grid gap-[calc(22*var(--u))]">
-      {pricing ? (
-        <div className="overflow-hidden rounded-[14px] bg-[#0b1511] p-[calc(20*var(--u))] text-white shadow-[inset_0_0_80px_-30px_#0a7a5a]">
-          <div className="text-hero-sub font-bold uppercase tracking-[0.14em] text-brand">Amount due</div>
-          <div className="mt-[0.3em] font-heading text-display font-medium leading-none [-webkit-text-stroke:0.015em_currentColor]">
-            <Naira minor={pricing.amountMinor} />
+  // What is being paid for. Once the booking is saved these are the service's own lines and amounts; before that, the same prices from the config.
+  type Line = { name: string; sub?: string; minor: number };
+  let lines: Line[];
+  if (pricing) {
+    lines = pricing.packageItems.length ? pricing.packageItems.map((i) => ({ name: i.name, minor: i.priceMinor })) : [{ name: what, minor: pricing.amountMinor }];
+  } else if (virtual) {
+    lines = [{ name: what, sub: `One-to-one online session with an AwaDoc doctor`, minor: config?.virtualFeeMinor ?? 0 }];
+  } else {
+    lines = (cost?.lines ?? []).map((l) => ({ name: l.name, sub: l.sub, minor: toMinor(l.ngn) }));
+  }
+  const cycles = pricing ? (po?.cycles ?? 1) : (cost?.cycles ?? 1);
+  const subtotal = pricing ? (po?.subtotalMinor ?? 0) : toMinor(cost?.subtotal ?? 0);
+  const discount = pricing ? (po?.discountMinor ?? 0) : toMinor(cost?.saving ?? 0);
+  const discountBps = pricing ? (po?.discountBps ?? 0) : (cost?.discountBps ?? 0);
+  const total = pricing ? pricing.amountMinor : virtual ? (config?.virtualFeeMinor ?? 0) : toMinor(cost?.total ?? 0);
+
+  const sessionRows: [string, string][] = virtual
+    ? [
+        ["Service", what],
+        ["Time", when],
+      ]
+    : [
+        ["Service", what],
+        ...(cost
+          ? ([
+              ["Cycles", `${cost.cycles}${cost.discountBps ? ` (save ${cost.discountBps / 100}%)` : ""}`],
+              ...(cost.egg ? [["Eggs", cost.egg.name]] : []),
+              ["Medication", plan?.med ? "Included" : "Not included"],
+            ] as [string, string][])
+          : []),
+        ["Preferred time", when],
+      ];
+  // The booking is saved: the review is not shown a second time. This is the payment screen, with the booking number; its button does the same as Pay in the footer.
+  if (receipt)
+    return (
+      <div className="grid gap-4">
+        <div className="grid gap-3.5 rounded-2xl bg-band p-[clamp(1rem,3dvh,1.75rem)] max-md:p-5">
+          <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-muted uppercase">Payment partner checkout · external page</p>
+          <p className="m-0 font-heading text-[clamp(1.75rem,1.3rem+1.8vw,2.5rem)] leading-none font-semibold tracking-tight tabular-nums">
+            <Naira minor={receipt.pricing.amountMinor} />
+          </p>
+          <p className="m-0 text-fl-small text-muted">
+            AwaDoc Genomics · <span className="font-mono font-semibold text-ink">{receipt.reference}</span>
+          </p>
+          <div className="grid gap-2.5 @xl:grid-cols-2">
+            <span className="flex min-h-11 items-center rounded-xl border border-line bg-card px-3.5 py-2 text-fl-small leading-snug text-muted">Card · Bank transfer · Mobile money</span>
+            <span className="flex h-11 items-center rounded-xl border border-line bg-card px-3.5 text-fl-small text-muted">Payment details</span>
           </div>
-          <dl className="mt-[1em] grid divide-y divide-white/12 border-t border-white/12 text-hero-sub">
-            {pricing.packageItems.length > 0 ? (
-              pricing.packageItems.map((it) => (
-                <div key={it.id} className="flex justify-between gap-3 py-[0.7em]">
-                  <dt className="text-white/75">{it.name}</dt>
-                  <dd className="shrink-0 font-semibold">
-                    <Naira minor={it.priceMinor} />
-                  </dd>
-                </div>
-              ))
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("booking:pay"))}
+            disabled={working}
+            className="flex h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0a0d12] text-btn font-semibold text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-60 in-data-[theme=dark]:bg-[#f2f4f7] in-data-[theme=dark]:text-[#0a0d12]"
+          >
+            {working ? (
+              "Opening payment..."
             ) : (
-              <div className="flex justify-between gap-3 py-[0.7em]">
-                <dt className="text-white/75">{what}</dt>
-                <dd className="shrink-0 font-semibold">
-                  <Naira minor={pricing.amountMinor} />
-                </dd>
-              </div>
-            )}
-            {sel?.purchaseOptions && sel.purchaseOptions.cycles > 1 && (
               <>
-                <div className="flex justify-between gap-3 py-[0.7em]">
-                  <dt className="text-white/75">Per cycle × {sel.purchaseOptions.cycles} cycles</dt>
-                  <dd className="shrink-0 font-semibold">
-                    <Naira minor={sel.purchaseOptions.subtotalMinor} />
-                  </dd>
-                </div>
-                {sel.purchaseOptions.discountMinor > 0 && (
-                  <div className="flex justify-between gap-3 py-[0.7em]">
-                    <dt className="text-white/75">Discount ({sel.purchaseOptions.discountBps / 100}%)</dt>
-                    <dd className="shrink-0 font-semibold">
-                      −<Naira minor={sel.purchaseOptions.discountMinor} />
-                    </dd>
-                  </div>
-                )}
+                Pay <Naira minor={receipt.pricing.amountMinor} />
               </>
             )}
-            {sel && (
-              <div className="flex justify-between gap-3 py-[0.7em]">
-                <dt className="text-white/75">Price band</dt>
-                <dd className="min-w-0 text-right font-semibold">{sel.name}</dd>
-              </div>
-            )}
-            {[
-              ["Couple", couple],
-              [data.product === "virtual" ? "Appointment" : "Preferred time", when],
-              ["Reference", receipt.reference],
-            ].map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-3 py-[0.7em]">
-                <dt className="text-white/75">{k}</dt>
-                <dd className="min-w-0 text-right font-semibold">{v}</dd>
-              </div>
-            ))}
-          </dl>
+          </button>
         </div>
-      ) : (
-        <div className="overflow-hidden rounded-[14px] border border-ink/10 bg-ink/3 p-[calc(20*var(--u))]">
-          <div className="text-hero-sub font-bold uppercase tracking-[0.14em] text-accent">Check your booking</div>
-          <dl className="mt-[0.8em] grid divide-y divide-ink/10 text-hero-sub">
-            {[
-              ["Booking", what],
-              ["Couple", couple],
-              ["Email", data.email.trim()],
-              [data.product === "virtual" ? "Appointment" : "Preferred time", when],
-              ["Genotype reports", files.length ? `${files.length} attached` : "None attached"],
-              ...(data.product === "virtual" && config ? [["Price", `₦${(config.virtualFeeMinor / 100).toLocaleString("en-US")}`]] : []),
-            ].map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-3 py-[0.7em]">
-                <dt className="text-muted">{k}</dt>
-                <dd className="min-w-0 wrap-break-word text-right font-semibold">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
+        <p className="m-0 text-fl-small leading-snug text-muted">The payment page opens in a new tab. Please keep this window open: your confirmation shows here as soon as the payment goes through.</p>
+      </div>
+    );
+  const edit = (n: number) => () => goTo(n);
+  const note = (icon: ReactNode, text: ReactNode) => (
+    <p className="m-0 flex items-start gap-2.5 text-fl-small leading-snug">
+      <span className="mt-0.5 shrink-0 text-accent">{icon}</span>
+      <span>{text}</span>
+    </p>
+  );
 
-      <Notice>
-        {pricing
-          ? "Your booking is saved. When you press Pay, you'll go to our payment partner's secure page. Cards, bank transfers and mobile money are charged in naira, and your bank converts if you pay from abroad."
-          : data.product === "package"
-            ? "When you confirm, we save your booking and show you the exact price for the full package, worked out from the woman's year of birth. Nothing is charged until you press Pay."
-            : "When you confirm, we save your booking. Nothing is charged until you press Pay, and your time is held for a short while once you start to pay."}
-      </Notice>
+  return (
+    <div className="grid gap-4">
+      <div className="overflow-hidden rounded-2xl border border-line bg-card">
+        <div className="flex flex-wrap items-start justify-between gap-3 bg-linear-to-br from-tint to-card p-5">
+          <div>
+            <p className="m-0 text-fl-kicker text-muted">{estimate ? "Estimated amount" : "Amount due"}</p>
+            <p className="m-0 mt-1 font-heading text-[clamp(1.75rem,1.3rem+1.8vw,2.5rem)] leading-none font-semibold tracking-tight tabular-nums">
+              <Naira minor={total} />
+            </p>
+            <p className="m-0 mt-1.5 text-fl-kicker text-muted">One payment</p>
+          </div>
+        </div>
+        <div className="p-5 pt-4">
+          <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-muted uppercase">What you&apos;re paying for</p>
+          <ul className="m-0 mt-2 grid list-none gap-2.5 p-0 text-fl-small">
+            {lines.map((l, i) => (
+              <li key={`${l.name}-${i}`} className="flex justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block font-semibold">{l.name}</span>
+                  {l.sub && <span className="block text-fl-kicker text-muted">{l.sub}</span>}
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums">
+                  <Naira minor={l.minor} />
+                </span>
+              </li>
+            ))}
+            {cycles > 1 && subtotal > 0 && (
+              <li className="flex justify-between gap-3 border-t border-dashed border-line pt-2.5 text-muted">
+                <span>Per cycle × {cycles} cycles</span>
+                <span className="tabular-nums">
+                  <Naira minor={subtotal} />
+                </span>
+              </li>
+            )}
+            {discount > 0 && (
+              <li className="flex justify-between gap-3 text-accent">
+                <span>Discount ({discountBps / 100}%)</span>
+                <span className="tabular-nums">
+                  −<Naira minor={discount} />
+                </span>
+              </li>
+            )}
+          </ul>
+          <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-line pt-3">
+            <span className="font-semibold">Total</span>
+            <span className="font-heading text-fl-lead font-semibold tabular-nums">
+              <Naira minor={total} />
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid items-stretch gap-3 @xl:grid-cols-2">
+        <PayCard
+          icon={<LuUsers aria-hidden="true" className="size-3.5" />}
+          title="People"
+          onEdit={edit(3)}
+          rows={[
+            ["For", data.who === "dependent" ? "Someone else" : "Myself"],
+            ["Main contact", contact],
+          ]}
+        />
+        <PayCard icon={<LuCalendarDays aria-hidden="true" className="size-3.5" />} title="Session" onEdit={edit(9)} rows={sessionRows} />
+      </div>
+
+      <div className="grid gap-2.5 rounded-2xl bg-band p-4 text-muted">
+        {note(<LuShieldCheck aria-hidden="true" className="size-4" />, "You'll only ever be charged once for this booking.")}
+        {note(<LuCreditCard aria-hidden="true" className="size-4" />, "Pay by card, bank transfer or mobile money on our secure partner page. Your bank converts if you pay from abroad.")}
+        {virtual && data.slotStartsAt
+          ? note(<LuClock aria-hidden="true" className="size-4" />, `We hold ${watLabel(data.slotStartsAt)} for you for 15 minutes while you pay.`)
+          : estimate && note(<LuClock aria-hidden="true" className="size-4" />, "When you confirm, we save your booking and show the exact price, worked out from the woman's year of birth. Nothing is charged until you press Pay.")}
+      </div>
     </div>
   );
 }
+
+export { StepPlan };
