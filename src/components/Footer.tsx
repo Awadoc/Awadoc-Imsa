@@ -17,7 +17,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     links: [{ label: "Why trust us", trust: true }, { label: "PGT-M Evidence Hub", href: "/evidence" }],
   },
   { title: "Support", links: [{ label: "Contact us", href: "/contact" }, { label: "Donate", href: "/donate" }] },
-  { title: "Legal", links: [{ label: "Terms of service", href: TERMS }, { label: "Privacy policy", href: PRIVACY }, { label: "Cookie policy", href: "/cookies" }] },
+  { title: "Legal", links: [{ label: "Terms of service", href: TERMS }, { label: "Privacy policy", href: PRIVACY }, { label: "Cookie policy", href: "/cookies" }, { label: "Client Services Agreement", href: "/agreement" }] },
 ];
 
 const SOCIALS = [

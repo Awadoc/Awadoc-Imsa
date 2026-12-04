@@ -49,7 +49,7 @@ export default function PaymentSuccess({ status, reference, email, onHome }: { s
           </Link>
           <div className="flex items-center gap-2">
             <a
-              href="mailto:help@awadoc.com"
+              href="mailto:genomics@awadoc.com"
               className="inline-flex h-(--icon-btn) items-center rounded-full border border-line px-[clamp(0.75rem,0.6rem+0.5vw,1.25rem)] text-fl-small font-semibold text-ink no-underline transition-colors hover:border-brand hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
             >
               Help

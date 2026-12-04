@@ -46,7 +46,7 @@ const STEPS: { title: string; sub: string; Body: ComponentType; wide?: boolean }
   { title: "Where do you live?", sub: "We use this for your records and any lab visits.", Body: StepLocation },
   { title: "Confirm your email", sub: "", Body: StepVerify },
   { title: "Pick a time", sub: "Choose when you'd like to be seen. Our team confirms after payment.", Body: StepBook, wide: true },
-  { title: "Before you continue", sub: "Please read and agree to each point.", Body: StepConsent },
+  { title: "Your agreement", sub: "Please read the agreement. Then you and your partner each tick your own box.", Body: StepConsent },
   { title: "Lab results", sub: "Share your genotype reports so a doctor can check them first.", Body: StepLabs },
   { title: "Review and pay", sub: "Check your details, then pay once to confirm.", Body: StepPay },
 ];
@@ -69,7 +69,7 @@ function canContinue(step: number, d: BookingData, proof: ReturnType<typeof useB
     case 5:
       return filled(d.gender1, d.yob1, d.lab) && (d.who === "dependent" || filled(d.ivf)) && !!d.geno1 && (d.who === "dependent" ? filled(d.patientFirst, d.patientLast) && fullName(d.patientFirst, d.patientLast).length >= 3 : filled(d.relationship));
     case 6:
-      return d.who === "dependent" || (filled(d.first2, d.last2, d.gender2, d.yob2) && !!d.geno2 && fullName(d.first2, d.last2).length >= 3);
+      return d.who === "dependent" || (filled(d.first2, d.last2, d.gender2, d.yob2) && !!d.geno2 && fullName(d.first2, d.last2).length >= 3 && (d.product !== "virtual" || d.email2.trim() === "" || /^\S+@\S+\.\S+$/.test(d.email2.trim())));
     case 7:
       return filled(d.country, d.state, d.street, d.city) && !!COUNTRY_CODES[d.country];
     case 8: // verified, or a full code is typed and the footer button will check it
@@ -77,7 +77,8 @@ function canContinue(step: number, d: BookingData, proof: ReturnType<typeof useB
     case 9:
       return d.product === "virtual" ? !!d.slotId : d.product === "package" && packageOn ? !!d.date && d.hour !== null : false;
     case 10:
-      return d.consentCare && d.consentShare && d.consentAuthority;
+      // Each of the two people ticks their own box (a booking for someone else has only the contact's).
+      return !!d.agreeSelf && (d.who === "dependent" || !!d.agreePartner);
     default:
       return true;
   }
@@ -266,7 +267,7 @@ export default function BookingFlow() {
         return;
       }
       if (fresh && sent && fresh.consentVersion !== sent) {
-        set({ consentCare: false, consentShare: false, consentAuthority: false });
+        set({ agreeSelf: "", agreePartner: "" });
         goTo(10);
         setError("Our consent wording has changed. Please read it and agree again.");
         return;
@@ -367,7 +368,7 @@ export default function BookingFlow() {
     if (r.data.reconciliationRequired) {
       tab?.close();
       setBusy(false);
-      setError("There's a problem with a payment on this booking, so we've stopped new payments. Please email help@awadoc.com with your reference " + receipt.reference + ".");
+      setError("There's a problem with a payment on this booking, so we've stopped new payments. Please email genomics@awadoc.com with your reference " + receipt.reference + ".");
       return;
     }
     // A checkout address means go and pay, in another tab; without one the booking is already paid, so show where it stands.
@@ -543,7 +544,7 @@ export default function BookingFlow() {
           </Link>
           <div className="flex items-center gap-2">
             <a
-              href="mailto:help@awadoc.com"
+              href="mailto:genomics@awadoc.com"
               className="inline-flex h-11 items-center rounded-full border border-line px-4 text-[14px] font-semibold text-ink no-underline transition-colors hover:bg-band focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30"
             >
               Help
@@ -619,7 +620,7 @@ export default function BookingFlow() {
             <div key={step} className={`book-page flex flex-col gap-6 ${dir === "back" ? "back" : ""}`}>
               {configState === "unavailable" ? (
                 <Notice>
-                  Booking isn&apos;t available right now. Please try again later, or email help@awadoc.com.
+                  Booking isn&apos;t available right now. Please try again later, or email genomics@awadoc.com.
                   {configIssue && <span className="mt-1 block text-[12px] opacity-60">Reference: {configIssue}</span>}
                 </Notice>
               ) : (

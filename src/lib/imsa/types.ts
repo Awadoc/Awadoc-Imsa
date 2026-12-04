@@ -155,7 +155,7 @@ export interface Submission {
     priorIvf: boolean | null;
     childrenStatus: string | null;
   };
-  partner: (Omit<SubmissionPerson, "fullName"> & { fullName: string | null; email: null; phoneNumber: null }) | null;
+  partner: (Omit<SubmissionPerson, "fullName"> & { fullName: string | null; email: string | null; phoneNumber: null }) | null;
   location: { countryCode: string; region: string; city: string; addressLine: string; postalCode: string | null };
   booking:
     | { purchaseType: "virtual_consultation"; slotId: string }

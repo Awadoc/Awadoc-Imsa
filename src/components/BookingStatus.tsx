@@ -12,7 +12,7 @@ import { Naira, SlotPicker, useSlots } from "@/components/booking/steps";
 import { watLabel } from "@/lib/imsa/map";
 import type { ActionError, PaymentStatus } from "@/lib/imsa/types";
 
-const SUPPORT = "help@awadoc.com";
+const SUPPORT = "genomics@awadoc.com";
 // After checkout the payment is confirmed on the server a little later, so the status is read again: after 5, 10, then every 15 seconds for a few minutes.
 const POLL_SECONDS = [5, 10, ...Array<number>(24).fill(15)];
 

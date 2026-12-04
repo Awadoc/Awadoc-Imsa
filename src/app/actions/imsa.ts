@@ -184,7 +184,7 @@ export async function startPayment(registrationId: string): Promise<ActionResult
   }
   const paymentUrl = safeUrl(r.data.paymentUrl);
   // A checkout link that isn't https is dropped, and a booking that still needs paying then can't continue from here.
-  if (r.data.paymentUrl && !paymentUrl) return { ok: false, status: 502, code: "BAD_RESPONSE", message: "We couldn't open the payment page. Please try again or contact help@awadoc.com." };
+  if (r.data.paymentUrl && !paymentUrl) return { ok: false, status: 502, code: "BAD_RESPONSE", message: "We couldn't open the payment page. Please try again or contact genomics@awadoc.com." };
   return { ok: true, data: { ...r.data, paymentUrl } };
 }
 

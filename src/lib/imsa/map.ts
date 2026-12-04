@@ -160,7 +160,8 @@ export function buildSubmission(
       gender: asGender(d.gender2),
       genotype: d.geno2 ? GENOTYPE_API[d.geno2] : "unknown",
       genotypeOther: null,
-      email: null,
+      // Only a virtual consultation makes a meeting; the partner is added to it as an attendee (they get no other email).
+      email: d.product === "virtual" && d.email2.trim() ? d.email2.trim().toLowerCase() : null,
       phoneNumber: null,
     },
     location: {
@@ -186,6 +187,7 @@ export const FIELD_LABELS: Record<string, string> = {
   "patient.gender": "your gender",
   "patient.genotype": "your genotype",
   "partner.fullName": "your partner's name",
+  "partner.email": "your partner's email",
   "partner.yearOfBirth": "your partner's year of birth",
   "partner.gender": "your partner's gender",
   "partner.genotype": "your partner's genotype",

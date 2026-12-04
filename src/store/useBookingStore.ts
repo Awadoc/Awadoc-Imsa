@@ -50,6 +50,8 @@ export interface BookingData {
   // Your partner
   first2: string;
   last2: string;
+  /** Optional: the partner joins a virtual consultation video call. */
+  email2: string;
   gender2: string;
   yob2: string;
   geno2: Genotype | "";
@@ -67,9 +69,9 @@ export interface BookingData {
   hour: number | null; // 1-12
   ampm: "AM" | "PM";
   minute: 0 | 30;
-  consentCare: boolean;
-  consentShare: boolean;
-  consentAuthority: boolean;
+  /** Each person ticks their own agreement box. The text is when they ticked it ("" until then), shown back as "Agreed · 4 Dec, 7:36 AM". */
+  agreeSelf: string;
+  agreePartner: string;
   // Optional genotype reports
   report1: File | null;
   report2: File | null;
@@ -94,6 +96,7 @@ const EMPTY: BookingData = {
   children: "None",
   first2: "",
   last2: "",
+  email2: "",
   gender2: "",
   yob2: "",
   geno2: "",
@@ -109,9 +112,8 @@ const EMPTY: BookingData = {
   hour: null,
   ampm: "AM",
   minute: 0,
-  consentCare: false,
-  consentShare: false,
-  consentAuthority: false,
+  agreeSelf: "",
+  agreePartner: "",
   report1: null,
   report2: null,
 };

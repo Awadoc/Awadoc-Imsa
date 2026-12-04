@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { LuCheck, LuChevronDown, LuChevronLeft, LuChevronRight, LuClock, LuLock, LuMail, LuShieldCheck, LuTrash2, LuUpload } from "react-icons/lu";
@@ -108,7 +109,7 @@ export function StepWho() {
         {opts.map((o) => {
           const on = data.who === o.id;
           return (
-            <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => set({ who: o.id })} className={`flex items-center gap-3 p-[18px] ${optCard(on)}`}>
+            <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => set({ who: o.id })} className={`flex items-center gap-3 p-4.5 ${optCard(on)}`}>
               <IconBox>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d={o.icon} />
@@ -256,7 +257,7 @@ function OddsModal({ result, geno1, geno2, onClose }: { result: [string, number]
   return createPortal(
     <div className="booking-scope fixed inset-0 z-80 grid place-items-center p-4 font-sans text-ink">
       <div aria-hidden="true" onClick={onClose} className="book-fade absolute inset-0 bg-[#07110c]/45 backdrop-blur-[3px]" />
-      <div role="dialog" aria-modal="true" aria-labelledby="odds-title" className="odds-pop relative grid max-h-[calc(100dvh-2rem)] w-full max-w-[440px] gap-4 overflow-y-auto rounded-3xl bg-card p-6 shadow-[0_30px_70px_-20px_rgba(0,40,30,0.55)]">
+      <div role="dialog" aria-modal="true" aria-labelledby="odds-title" className="odds-pop relative grid max-h-[calc(100dvh-2rem)] w-full max-w-110 gap-4 overflow-y-auto rounded-3xl bg-card p-6 shadow-[0_30px_70px_-20px_rgba(0,40,30,0.55)]">
         <div>
         <p className="m-0 text-[12px] font-semibold tracking-[0.08em] text-accent uppercase">
           {geno1} and {geno2}
@@ -322,6 +323,13 @@ export function StepPartner() {
         <div className="bk:col-span-2">
           <GenotypePicker label="Partner's genotype" value={data.geno2} onPick={(g) => set({ geno2: g })} />
         </div>
+        {data.product === "virtual" && (
+          <div className="bk:col-span-2">
+            <Field label="Partner's email address" optional hint="We add your partner to the video call. If you leave this empty, only you can join, but you can share your join link with them.">
+              <TextInput type="email" value={data.email2} onChange={(e) => set({ email2: e.target.value })} placeholder="partner@example.com" autoComplete="off" maxLength={254} />
+            </Field>
+          </div>
+        )}
       </div>
       {result && (
         <>
@@ -490,7 +498,7 @@ export function StepVerify() {
               maxLength={6}
               placeholder="••••••"
               aria-invalid={!!error}
-              className={`h-14 w-full max-w-80 rounded-xl border bg-bg px-[18px] font-mono text-[24px] font-semibold tracking-[12px] text-ink outline-none transition-[border-color,box-shadow] placeholder:text-muted/50 focus:border-brand focus:ring-[3px] focus:ring-brand/25 ${error ? "border-[#b23a3f]" : "border-ink/20"}`}
+              className={`h-14 w-full max-w-80 rounded-xl border bg-bg px-4.5 font-mono text-[24px] font-semibold tracking-[12px] text-ink outline-none transition-[border-color,box-shadow] placeholder:text-muted/50 focus:border-brand focus:ring-[3px] focus:ring-brand/25 ${error ? "border-[#b23a3f]" : "border-ink/20"}`}
             />
           </label>
           {error && (
@@ -618,7 +626,7 @@ function Calendar({ value, onPick, isOff, legend, startDay }: { value: string; o
                 } ${off ? "text-muted" : ""}`}
               >
                 {i + 1}
-                {key === todayKey && <span aria-hidden="true" className="absolute bottom-[5px] size-1 rounded-full bg-[#f59e0b]" />}
+                {key === todayKey && <span aria-hidden="true" className="absolute bottom-1.25 size-1 rounded-full bg-[#f59e0b]" />}
               </button>
             );
           })}
@@ -810,18 +818,6 @@ export function SlotPicker({
   );
 }
 
-/** A tick-box card with a square tick, used for the consents. */
-function Check({ on, onChange, children }: { on: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
-  return (
-    <button type="button" role="checkbox" aria-checked={on} onClick={() => onChange(!on)} className={`flex items-start gap-3 px-4 py-3.5 ${optCard(on)}`}>
-      <span className="mt-px">
-        <Tick on={on} square />
-      </span>
-      <span className="min-w-0 flex-1 text-[15px] leading-normal text-ink">{children}</span>
-    </button>
-  );
-}
-
 /** Whether a package preference can be made on a WAT day (inside the service's window, far enough ahead, not on an excluded weekday). */
 export function packageDayOff(iso: string, c: ImsaConfig) {
   return appointmentDayOff(iso, c);
@@ -867,7 +863,7 @@ export function StepService() {
             aria-checked={on}
             disabled={p.off}
             onClick={() => set({ product: p.id })}
-            className={`grid content-start gap-3.5 p-[18px] ${p.off ? "cursor-not-allowed rounded-[14px] border-[1.5px] border-line bg-bg opacity-45" : optCard(on)}`}
+            className={`grid content-start gap-3.5 p-4.5 ${p.off ? "cursor-not-allowed rounded-[14px] border-[1.5px] border-line bg-bg opacity-45" : optCard(on)}`}
           >
             <span className="flex items-center gap-3">
               <IconBox>
@@ -940,27 +936,69 @@ export function StepBook() {
 }
 
 // The consents are their own step, after the date and time.
+const stampNow = () => new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+// The agreement step: a card that opens the Client Services Agreement page (it brings the visitor back here), then one box for each person to tick.
 export function StepConsent() {
   const { data, set } = useBookingStore();
-  const all = data.consentCare && data.consentShare && data.consentAuthority;
+  const dep = data.who === "dependent";
+  const signers: { key: "agreeSelf" | "agreePartner"; name: string; role: string }[] = [
+    {
+      key: "agreeSelf",
+      name: `${data.first1.trim()} ${data.last1.trim()}`.trim() || "You",
+      role: dep ? "Main contact · you" : `${data.gender1 === "Male" ? "Male" : "Female"} partner · you`,
+    },
+    ...(dep ? [] : [{ key: "agreePartner" as const, name: `${data.first2.trim()} ${data.last2.trim()}`.trim() || "Your partner", role: `${data.gender2 === "Female" ? "Female" : "Male"} partner` }]),
+  ];
+  const link = (
+    <Link href="/agreement?from=booking" className="font-semibold text-accent underline underline-offset-[3px]">
+      AwaDoc Genomics Client Services Agreement
+    </Link>
+  );
   return (
-    <section className="grid gap-2.5">
-      <Check on={data.consentCare} onChange={(v) => set({ consentCare: v })}>
-        AwaDoc may process our genotype and health information to support our care.
-      </Check>
-      <Check on={data.consentShare} onChange={(v) => set({ consentShare: v })}>
-        AwaDoc may share our file with IMSA.
-      </Check>
-      <Check on={data.consentAuthority} onChange={(v) => set({ consentAuthority: v })}>
-        I have the authority to make this booking, and my partner knows I&apos;m booking for us.
-      </Check>
-      <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-2">
-        {!all && (
-          <button type="button" onClick={() => set({ consentCare: true, consentShare: true, consentAuthority: true })} className="cursor-pointer text-[14px] font-semibold text-accent underline underline-offset-[3px]">
-            Agree to all
-          </button>
-        )}
-        <DataProtectionModal className="flex w-fit cursor-pointer items-center gap-2 text-[14px] font-semibold text-accent underline underline-offset-[3px]">Read how we protect your data</DataProtectionModal>
+    <section className="grid gap-6">
+      <div className="grid gap-2.5">
+        <h2 className={tx.h2}>{dep ? "You need to agree" : "Each of you needs to agree"}</h2>
+        {signers.map((o) => {
+          const on = !!data[o.key];
+          return (
+            <label key={o.key} className={`relative flex items-start gap-3 p-4 ${optCard(on)}`}>
+              <input
+                type="checkbox"
+                checked={on}
+                onChange={() => set({ [o.key]: on ? "" : stampNow() })}
+                aria-label={`${o.name} agrees to the Client Services Agreement`}
+                className="pointer-events-none absolute size-px opacity-0"
+              />
+              <span className="mt-0.5">
+                <Tick on={on} square />
+              </span>
+              <span className="grid min-w-0 flex-1 gap-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className={tx.strong}>{o.name}</span>
+                  <span className="inline-flex h-5.5 items-center rounded-full bg-band px-2 text-[12px] font-semibold text-muted">{o.role}</span>
+                </span>
+                <span className={tx.body}>
+                  I have read and agree to the {link}, including consent to AwaDoc processing my genetic and health data.
+                </span>
+                {on && <span className="text-[13px] font-semibold text-accent">Agreed · {data[o.key]}</span>}
+              </span>
+            </label>
+          );
+        })}
+        <Link href="/privacy" target="_blank" className="w-fit text-[14px] font-semibold text-accent underline underline-offset-[3px]">
+          Read how we protect your data
+        </Link>
+      </div>
+
+      <div className="grid gap-2 rounded-[14px] border border-line px-4 py-3.5">
+        <span className="text-[13px] leading-[1.4] font-semibold text-ink">By ticking, {dep ? "you confirm" : "each of you confirms"} that you:</span>
+        <ul className="m-0 grid list-disc gap-1 pl-5 text-[12px] leading-normal text-muted">
+          <li>have read and understood the Agreement and AwaDoc&apos;s privacy notice</li>
+          <li>consent to AwaDoc processing your genetic and health data to provide your care</li>
+          <li>consent to AwaDoc sharing that data with IMSA, our clinical partner, as the Agreement describes</li>
+          <li>understand that IVF and PGT-M can&apos;t guarantee a pregnancy or result (Section 8)</li>
+        </ul>
       </div>
     </section>
   );
@@ -1010,7 +1048,7 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
       </div>
       {file ? (
         <div className="flex items-center gap-2.5 rounded-xl border border-brand/30 bg-card py-2.5 pr-2.5 pl-3">
-          <span className={`grid h-[38px] w-[34px] shrink-0 place-items-center rounded-lg text-[12px] font-bold ${isPdf ? "bg-[#fdecec] text-[#b23a3f]" : "bg-tint text-accent"}`}>{isPdf ? "PDF" : "IMG"}</span>
+          <span className={`grid h-9.5 w-8.5 shrink-0 place-items-center rounded-lg text-[12px] font-bold ${isPdf ? "bg-[#fdecec] text-[#b23a3f]" : "bg-tint text-accent"}`}>{isPdf ? "PDF" : "IMG"}</span>
           <span className="grid min-w-0 flex-1">
             <span className={`${tx.label} truncate`}>{file.name}</span>
             <span className={tx.small}>{fileSize(file.size)}</span>
@@ -1038,10 +1076,10 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
             setOver(false);
             choose(e.dataTransfer.files?.[0]);
           }}
-          className={`grid cursor-pointer justify-items-center gap-1.5 rounded-[14px] border-[1.5px] border-dashed px-3.5 py-[18px] text-center transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30 ${over ? "border-brand bg-tint" : "border-ink/20 bg-card hover:border-brand hover:bg-tint"}`}
+          className={`grid cursor-pointer justify-items-center gap-1.5 rounded-[14px] border-[1.5px] border-dashed px-3.5 py-4.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30 ${over ? "border-brand bg-tint" : "border-ink/20 bg-card hover:border-brand hover:bg-tint"}`}
         >
           <IconBox>
-            <LuUpload aria-hidden="true" className="size-[18px]" />
+            <LuUpload aria-hidden="true" className="size-4.5" />
           </IconBox>
           <span className={tx.strong}>
             <span className="max-bk:hidden">Drop a file or browse</span>
@@ -1066,7 +1104,7 @@ export function StepLabs() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="flex items-center gap-2">
               <h3 className={tx.h2}>Genotype reports</h3>
-              <span className="inline-flex h-[22px] items-center rounded-full bg-tint px-2 text-[12px] font-semibold text-accent">Recommended</span>
+              <span className="inline-flex h-5.5 items-center rounded-full bg-tint px-2 text-[12px] font-semibold text-accent">Recommended</span>
             </span>
             <span className="text-[13px] font-semibold text-ink">{added} of 2 added</span>
           </div>
@@ -1218,11 +1256,14 @@ export function StepPay() {
         ? [
             ["Main contact", contact],
             ["Patient", `${data.patientFirst.trim()} ${data.patientLast.trim()}`.trim() || "—"],
+            ["Agreement", data.agreeSelf ? "Agreed" : "Not agreed yet"],
           ]
         : [
             ["Main contact", contact],
             ["Partner", `${data.first2.trim()} ${data.last2.trim()}`.trim() || "—"],
             ["Genotypes", `${data.geno1 || "?"} and ${data.geno2 || "?"}`],
+            ...(virtual && data.email2.trim() ? ([["Partner's email", data.email2.trim()]] as [string, string][]) : []),
+            ["Agreement", data.agreeSelf && data.agreePartner ? "Both agreed" : "Not agreed yet"],
           ],
     },
     {
@@ -1253,11 +1294,11 @@ export function StepPay() {
     <div className="grid grid-cols-1 items-start gap-5 bd:grid-cols-[minmax(0,1fr)_360px]">
       <ReviewGroups groups={groups} />
       <aside aria-label="Order summary" className="overflow-hidden rounded-[20px] bg-[#1d1d29] text-[#c9cfd8] in-data-[theme=dark]:bg-[#0b0e13] bd:sticky bd:top-28">
-        <div className="px-5 pt-[18px] pb-2">
+        <div className="px-5 pt-4.5 pb-2">
           <span className={`${tx.over} text-[#8a93a0]`}>{itemsTitle}</span>
           <dl className="m-0 mt-2 grid">
             {lines.map((l, i) => (
-              <div key={`${l.name}-${i}`} className="flex justify-between gap-3 py-[7px]">
+              <div key={`${l.name}-${i}`} className="flex justify-between gap-3 py-1.75">
                 <dt className="text-[14px]">{l.name}</dt>
                 <dd className="m-0 text-[14px] font-semibold whitespace-nowrap text-white tabular-nums">
                   <Naira minor={l.minor} />
@@ -1265,7 +1306,7 @@ export function StepPay() {
               </div>
             ))}
             {cycles > 1 && subtotal > 0 && (
-              <div className="flex justify-between gap-3 py-[7px]">
+              <div className="flex justify-between gap-3 py-1.75">
                 <dt className="text-[14px]">× {cycles} cycles</dt>
                 <dd className="m-0 text-[14px] font-semibold whitespace-nowrap text-white tabular-nums">
                   <Naira minor={subtotal} />
@@ -1273,7 +1314,7 @@ export function StepPay() {
               </div>
             )}
             {discount > 0 && (
-              <div className="flex justify-between gap-3 py-[7px]">
+              <div className="flex justify-between gap-3 py-1.75">
                 <dt className="text-[14px]">Plan discount ({discountBps / 100}%)</dt>
                 <dd className="m-0 text-[14px] font-semibold whitespace-nowrap text-[#3fd0b1] tabular-nums">
                   −<Naira minor={discount} />
