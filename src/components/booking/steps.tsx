@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { LuCalendarDays, LuCheck, LuChevronDown, LuChevronLeft, LuChevronRight, LuClock, LuCreditCard, LuLock, LuMail, LuShieldCheck, LuTrash2, LuUpload, LuUsers } from "react-icons/lu";
+import { LuCheck, LuChevronDown, LuChevronLeft, LuChevronRight, LuClock, LuLock, LuMail, LuShieldCheck, LuTrash2, LuUpload } from "react-icons/lu";
 import DataProtectionModal from "@/components/DataProtectionModal";
 import { getSlots, sendEmailCode, verifyEmailCode } from "@/app/actions/imsa";
 import {
@@ -25,8 +25,9 @@ import type { ImsaConfig, Slot } from "@/lib/imsa/types";
 import { appointmentDayOff } from "@/lib/imsa/availability";
 import { useLoaderStore } from "@/store/useLoaderStore";
 import { proofIsFresh, useBookingStore, type Genotype } from "@/store/useBookingStore";
-import { chosen, Field, inputBase, Notice, SelectInput, Tick, TextInput } from "@/components/booking/fields";
+import { chosen, Field, IconBox, inputBase, Notice, optCard, SelectInput, Tick, TextInput, tx } from "@/components/booking/fields";
 import { ngn, StepPlan, usePlan } from "@/components/booking/PlanPicker";
+import { cycleLabel } from "@/lib/pricingPlan";
 
 /** An amount from the booking service (kobo, which is 1/100 of a naira) shown as naira. This is the amount actually charged. */
 export function Naira({ minor }: { minor: number }) {
@@ -98,28 +99,26 @@ function GenotypePicker({ label, value, onPick }: { label: string; value: Genoty
 export function StepWho() {
   const { data, set } = useBookingStore();
   const opts = [
-    { id: "self" as const, t: "Myself", d: "I am the patient." },
-    { id: "dependent" as const, t: "Someone else", d: "For example, my child." },
+    { id: "self" as const, t: "Myself", d: "I am the patient.", icon: "M16 19v-1a4 4 0 00-8 0v1M12 11a3 3 0 100-6 3 3 0 000 6z" },
+    { id: "dependent" as const, t: "Someone else", d: "For example, my child.", icon: "M15 19v-1a4 4 0 00-8 0v1M11 11a3 3 0 100-6 3 3 0 000 6zM21 19v-1a4 4 0 00-3-3.9M16 5.1a3 3 0 010 5.8" },
   ];
   return (
-    <div className="grid gap-4">
-      <div role="radiogroup" aria-label="Who is this booking for?" className="grid gap-3 @xl:grid-cols-2">
+    <div className="grid gap-5">
+      <div role="radiogroup" aria-label="Who is this booking for?" className="grid grid-cols-1 gap-3 bk:grid-cols-2">
         {opts.map((o) => {
           const on = data.who === o.id;
           return (
-            <button
-              key={o.id}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => set({ who: o.id })}
-              className={`flex cursor-pointer items-center gap-4 rounded-2xl border-2 p-5 text-left transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${on ? "border-brand bg-tint" : "border-line bg-card hover:border-brand/60"}`}
-            >
-              <Tick on={on} />
-              <span className="grid gap-1">
-                <span className="font-heading text-fl-lead font-semibold">{o.t}</span>
-                <span className="text-fl-small text-muted">{o.d}</span>
+            <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => set({ who: o.id })} className={`flex items-center gap-3 p-[18px] ${optCard(on)}`}>
+              <IconBox>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={o.icon} />
+                </svg>
+              </IconBox>
+              <span className="grid min-w-0 flex-1 gap-0.5">
+                <span className={tx.strong}>{o.t}</span>
+                <span className={tx.small}>{o.d}</span>
               </span>
+              <Tick on={on} />
             </button>
           );
         })}
@@ -141,7 +140,7 @@ export function StepAbout() {
   const { prices } = usePlan();
   const mine = data.who === "dependent" ? "Your " : "";
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-6">
       {data.product === "package" && prices?.hasAgeBands && (
         <Notice>
           {data.who === "dependent"
@@ -149,25 +148,23 @@ export function StepAbout() {
             : "Medication is priced by the female partner's age. If her age doesn't match the band in your plan, we'll update the price before you pay."}
         </Notice>
       )}
-      <div className="grid gap-3 @min-[401px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-5 bk:grid-cols-2">
         <Field label={`${mine}first name`.replace(/^f/, "F")} required>
-          <TextInput value={data.first1} onChange={(e) => set({ first1: e.target.value })} placeholder="e.g. Jane" autoComplete="given-name" maxLength={70} className="h-14!" />
+          <TextInput value={data.first1} onChange={(e) => set({ first1: e.target.value })} placeholder="e.g. Angel" autoComplete="given-name" maxLength={70} />
         </Field>
         <Field label={`${mine}last name`.replace(/^l/, "L")} required>
-          <TextInput value={data.last1} onChange={(e) => set({ last1: e.target.value })} placeholder="e.g. Doe" autoComplete="family-name" maxLength={70} className="h-14!" />
+          <TextInput value={data.last1} onChange={(e) => set({ last1: e.target.value })} placeholder="e.g. Eche" autoComplete="family-name" maxLength={70} />
         </Field>
-      </div>
-      <div className="grid items-start gap-3 @min-[401px]:grid-cols-2">
         <Field label="Email address" required>
-          <TextInput type="email" value={data.email} onChange={(e) => set({ email: e.target.value })} placeholder="you@example.com" autoComplete="email" maxLength={254} className="h-14!" />
+          <TextInput type="email" value={data.email} onChange={(e) => set({ email: e.target.value })} placeholder="you@example.com" autoComplete="email" maxLength={254} />
         </Field>
-        <div className="grid min-w-0 gap-1.25">
-          <span className="text-micro text-muted">
-            WhatsApp number<span className="text-[#e5532d]"> *</span>
+        <div className="grid min-w-0 gap-2">
+          <span className={tx.label}>
+            WhatsApp number<span className="ml-0.5 text-[#d92d20]">*</span>
           </span>
-          <div className="grid grid-cols-[116px_1fr] gap-2">
-            <SelectInput aria-label="Country code" value={data.dial} onChange={(v) => set({ dial: v })} options={DIAL_CODES} placeholder="+" className="w-29 h-14!" optionIcon={dialFlagIcon} />
-            <TextInput type="tel" inputMode="tel" value={data.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="803 000 0000" autoComplete="tel-national" aria-label="WhatsApp number" maxLength={20} className="h-14!" />
+          <div className="grid grid-cols-[112px_minmax(0,1fr)] gap-2">
+            <SelectInput aria-label="Country code" value={data.dial} onChange={(v) => set({ dial: v })} options={DIAL_CODES} placeholder="+" optionIcon={dialFlagIcon} />
+            <TextInput type="tel" inputMode="tel" value={data.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="803 000 0000" autoComplete="tel-national" aria-label="WhatsApp number" maxLength={20} />
           </div>
         </div>
       </div>
@@ -181,7 +178,7 @@ export function StepHealth() {
   const dep = data.who === "dependent";
   const my = dep ? "Patient's" : "Your";
   return (
-    <div className="grid gap-3 @min-[401px]:grid-cols-2 @min-[760px]:grid-cols-3">
+    <div className="grid grid-cols-1 gap-x-4 gap-y-5 bk:grid-cols-2 bd:grid-cols-3">
       {dep && (
         <>
           <Field label="Patient's first name" required>
@@ -259,29 +256,32 @@ function OddsModal({ result, geno1, geno2, onClose }: { result: [string, number]
   return createPortal(
     <div className="booking-scope fixed inset-0 z-80 grid place-items-center p-4 font-sans text-ink">
       <div aria-hidden="true" onClick={onClose} className="book-fade absolute inset-0 bg-[#07110c]/45 backdrop-blur-[3px]" />
-      <div role="dialog" aria-modal="true" aria-labelledby="odds-title" className="odds-pop relative w-full max-w-[26rem] rounded-3xl bg-card p-[clamp(1.25rem,3dvh,1.75rem)] shadow-[0_30px_70px_-20px_rgba(0,40,30,0.55)]">
-        <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-accent uppercase">
+      <div role="dialog" aria-modal="true" aria-labelledby="odds-title" className="odds-pop relative grid max-h-[calc(100dvh-2rem)] w-full max-w-[440px] gap-4 overflow-y-auto rounded-3xl bg-card p-6 shadow-[0_30px_70px_-20px_rgba(0,40,30,0.55)]">
+        <div>
+        <p className="m-0 text-[12px] font-semibold tracking-[0.08em] text-accent uppercase">
           {geno1} and {geno2}
         </p>
-        <h2 id="odds-title" className="m-0 mt-1 font-heading text-[1.5rem] leading-tight font-semibold tracking-tight">
+        <h2 id="odds-title" className={`${tx.title} mt-1`}>
           Odds for each pregnancy
         </h2>
-        <ul className="m-0 mt-4 grid list-none gap-2.5 p-0">
+        </div>
+        <ul className="m-0 grid list-none gap-2 p-0">
           {result.map(([geno, pct]) => (
-            <li key={geno} className="grid gap-2 rounded-2xl bg-band p-3.5">
+            <li key={geno} className="grid gap-2 rounded-[14px] bg-band px-3.5 py-3">
               <span className="flex items-center justify-between gap-3">
-                <span className="text-hero-sub">
-                  <strong className="font-semibold">{geno}</strong> <span className="text-muted">· {GENO_NAME[geno]}</span>
+                <span className={tx.label}>
+                  <strong className="font-bold">{geno}</strong> <span className="text-muted">· {GENO_NAME[geno]}</span>
                 </span>
-                <span className="font-heading text-[1.25rem] font-bold text-accent tabular-nums">{pct}%</span>
+                <span className={`${tx.strong} tabular-nums ${geno === "AA" ? "text-accent" : ""}`}>{pct}%</span>
               </span>
               <span className="block h-1.5 overflow-hidden rounded-full bg-line">
-                <span className="block h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+                <span className={`block h-full rounded-full ${geno === "AA" ? "bg-brand" : geno === "AS" || geno === "AC" ? "bg-[#d4a72c]" : "bg-[#d92d20]"}`} style={{ width: `${pct}%` }} />
               </span>
             </li>
           ))}
         </ul>
-        <button type="button" onClick={onClose} autoFocus className="mt-5 h-12 w-full cursor-pointer rounded-full bg-brand text-btn font-semibold text-white transition-colors hover:bg-brand-hover">
+        <p className={tx.small}>These are the chances for each pregnancy without embryo testing. PGT-M lets us choose embryos without sickle cell disease.</p>
+        <button type="button" onClick={onClose} autoFocus className="h-12 w-full cursor-pointer rounded-full bg-brand text-[15px] font-semibold text-[#0a0d12] transition-colors hover:bg-brand-hover">
           Got it
         </button>
       </div>
@@ -305,28 +305,39 @@ export function StepPartner() {
     setAgain(false);
   };
   return (
-    <div className="grid gap-[calc(22*var(--u))]">
-      <div className="grid gap-3 @min-[401px]:grid-cols-2">
+    <div className="grid gap-6">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-5 bk:grid-cols-2">
         <Field label="Partner's first name" required>
           <TextInput value={data.first2} onChange={(e) => set({ first2: e.target.value })} placeholder="e.g. John" maxLength={70} />
         </Field>
         <Field label="Partner's last name" required>
           <TextInput value={data.last2} onChange={(e) => set({ last2: e.target.value })} placeholder="e.g. Doe" maxLength={70} />
         </Field>
-      </div>
-      <div className="grid gap-3 @min-[401px]:grid-cols-2">
         <Field label="Partner's gender" required>
           <SelectInput value={data.gender2} onChange={(v) => set({ gender2: v })} options={[...GENDERS]} placeholder="Select an option" />
         </Field>
         <Field label="Partner's year of birth" required>
           <SelectInput value={data.yob2} onChange={(v) => set({ yob2: v })} options={years} placeholder="Select a year" />
         </Field>
+        <div className="bk:col-span-2">
+          <GenotypePicker label="Partner's genotype" value={data.geno2} onPick={(g) => set({ geno2: g })} />
+        </div>
       </div>
-      <GenotypePicker label="Partner's genotype" value={data.geno2} onPick={(g) => set({ geno2: g })} />
       {result && (
         <>
-          <button type="button" onClick={() => setOddsOpen(true)} className="w-fit cursor-pointer text-hero-sub font-semibold text-accent underline underline-offset-4">
-            See the odds for each pregnancy
+          <button type="button" onClick={() => setOddsOpen(true)} className="flex w-full cursor-pointer items-center gap-3 rounded-[14px] bg-band px-4 py-3.5 text-left transition-colors hover:bg-ink/6 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30">
+            <IconBox>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+              </svg>
+            </IconBox>
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <span className={tx.strong}>See the odds for each pregnancy</span>
+              <span className={tx.small}>
+                {data.geno1} and {data.geno2}
+              </span>
+            </span>
+            <LuChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
           </button>
           {oddsOpen && <OddsModal result={result} geno1={data.geno1} geno2={data.geno2} onClose={closeOdds} />}
         </>
@@ -340,26 +351,24 @@ export function StepPartner() {
 export function StepLocation() {
   const { data, set } = useBookingStore();
   return (
-    <div className="grid gap-3.5">
+    <div className="grid grid-cols-1 gap-x-4 gap-y-5 bk:grid-cols-2">
+      <div className="grid bk:col-span-2">
       <Field label="Street address" required>
         <TextInput value={data.street} onChange={(e) => set({ street: e.target.value })} placeholder="House number and street name" autoComplete="street-address" maxLength={300} />
       </Field>
-      <div className="grid gap-3 @min-[401px]:grid-cols-2">
+      </div>
         <Field label="City or town" required>
           <TextInput value={data.city} onChange={(e) => set({ city: e.target.value })} autoComplete="address-level2" maxLength={150} />
         </Field>
         <Field label="Postal code" optional>
           <TextInput value={data.postal} onChange={(e) => set({ postal: e.target.value })} autoComplete="postal-code" maxLength={32} />
         </Field>
-      </div>
-      <div className="grid gap-3 @min-[401px]:grid-cols-2">
         <Field label="Country" required>
           <SelectInput value={data.country} onChange={(v) => set({ country: v })} options={COUNTRIES} placeholder="Choose your country" optionIcon={flagIcon} />
         </Field>
         <Field label="State, province or region" required>
-          <TextInput value={data.state} onChange={(e) => set({ state: e.target.value })} placeholder="e.g. Lagos" autoComplete="address-level1" maxLength={150} />
+          <TextInput value={data.state} onChange={(e) => set({ state: e.target.value })} placeholder="e.g. Abuja" autoComplete="address-level1" maxLength={150} />
         </Field>
-      </div>
     </div>
   );
 }
@@ -444,9 +453,9 @@ export function StepVerify() {
 
   if (verified)
     return (
-      <div className="grid gap-[calc(14*var(--u))]">
-        <div className={`flex items-center gap-[0.9em] rounded-xl border p-[1em] text-hero-sub ${chosen}`}>
-          <span className="flex size-[2em] shrink-0 items-center justify-center rounded-full bg-brand text-[#07110c]">
+      <div className="grid gap-4">
+        <div className={`flex items-center gap-3.5 rounded-[14px] border p-4 text-[15px] ${chosen}`}>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand text-[#0a0d12]">
             <LuCheck aria-hidden="true" />
           </span>
           <span>
@@ -459,16 +468,16 @@ export function StepVerify() {
     );
 
   return (
-    <div className="grid gap-[calc(16*var(--u))]">
+    <div className="grid gap-5">
       {expired && <Notice>Your email check has expired. Please ask for a new code.</Notice>}
 
       {sent ? (
         <>
-          <p className="m-0 flex items-center gap-2.5 rounded-xl bg-tint px-3.5 py-3 text-hero-sub font-medium text-accent">
-            <LuMail aria-hidden="true" className="size-4 shrink-0" />
+          <p className="m-0 flex items-start gap-2.5 rounded-xl bg-tint px-3.5 py-3 text-[13px] leading-normal text-accent">
+            <LuMail aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             Code sent. Check your inbox and spam folder.
           </p>
-          <label className="grid gap-2 text-hero-sub font-semibold text-ink">
+          <label className={`grid gap-2 ${tx.label}`}>
             6-digit code
             <input
               value={code}
@@ -481,17 +490,17 @@ export function StepVerify() {
               maxLength={6}
               placeholder="••••••"
               aria-invalid={!!error}
-              className={`h-16 w-full max-w-80 rounded-2xl border-2 bg-bg px-5 font-mono text-[1.75rem] font-semibold tracking-[0.5em] text-ink outline-none transition-colors placeholder:text-muted/50 focus:border-brand ${error ? "border-[#b23a3f]" : "border-ink/15"}`}
+              className={`h-14 w-full max-w-80 rounded-xl border bg-bg px-[18px] font-mono text-[24px] font-semibold tracking-[12px] text-ink outline-none transition-[border-color,box-shadow] placeholder:text-muted/50 focus:border-brand focus:ring-[3px] focus:ring-brand/25 ${error ? "border-[#b23a3f]" : "border-ink/20"}`}
             />
           </label>
           {error && (
-            <p role="alert" className="m-0 text-hero-sub font-medium text-[#b23a3f]">
+            <p role="alert" className="m-0 text-[13px] font-medium text-[#b23a3f]">
               {error}
             </p>
           )}
-          <p className="m-0 text-hero-sub text-muted">
+          <p className={tx.small}>
             Didn&apos;t get it?{" "}
-            <button type="button" onClick={send} disabled={wait > 0 || busy !== null} className="cursor-pointer font-semibold text-accent disabled:cursor-not-allowed disabled:text-muted">
+            <button type="button" onClick={send} disabled={wait > 0 || busy !== null} className="cursor-pointer text-[13px] font-semibold text-accent underline underline-offset-[3px] disabled:cursor-not-allowed disabled:text-muted disabled:no-underline">
               {busy === "send" ? "Sending..." : wait > 0 ? `Resend code in ${wait}s` : "Resend code"}
             </button>
           </p>
@@ -503,16 +512,16 @@ export function StepVerify() {
               type="button"
               onClick={send}
               disabled={busy !== null}
-              className="inline-flex h-12 cursor-pointer items-center rounded-full bg-brand px-6 text-btn font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-12 cursor-pointer items-center rounded-full bg-brand px-6 text-[15px] font-semibold text-[#0a0d12] transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy === "send" ? "Sending..." : "Send code"}
             </button>
-            <button type="button" onClick={() => goTo(4)} className="inline-flex h-12 cursor-pointer items-center px-4 text-btn font-semibold text-accent">
+            <button type="button" onClick={() => goTo(4)} className="inline-flex h-12 cursor-pointer items-center rounded-full px-4 text-[15px] font-semibold text-accent transition-colors hover:bg-tint">
               Change email
             </button>
           </div>
           {error && (
-            <p role="alert" className="m-0 text-hero-sub font-medium text-[#b23a3f]">
+            <p role="alert" className="m-0 text-[13px] font-medium text-[#b23a3f]">
               {error}
             </p>
           )}
@@ -543,26 +552,21 @@ function Calendar({ value, onPick, isOff, legend, startDay }: { value: string; o
     const d = new Date(Date.UTC(view.y, view.m + by, 1));
     setView({ y: d.getUTCFullYear(), m: d.getUTCMonth() });
   };
-  const arrow = "flex size-9 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-brand/15 hover:text-accent disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-inherit";
+  const arrow = "flex size-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-band disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <button
-          type="button"
-          aria-expanded={months}
-          onClick={() => setMonths((v) => !v)}
-          className="flex min-h-9 cursor-pointer items-center gap-[0.4em] rounded-lg px-1 text-hero-sub font-semibold transition-colors hover:text-accent"
-        >
+      <div className="flex items-center justify-between px-1 pb-2.5">
+        <button type="button" aria-expanded={months} onClick={() => setMonths((v) => !v)} className={`${tx.h2} flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg transition-colors hover:text-accent`}>
           {MONTHS[view.m]} {view.y}
-          <LuChevronDown aria-hidden="true" className={`transition-transform duration-200 ${months ? "rotate-180" : ""}`} />
+          <LuChevronDown aria-hidden="true" className={`size-3.5 transition-transform duration-200 ${months ? "rotate-180" : ""}`} />
         </button>
         <div className="flex gap-1">
           <button type="button" aria-label="Previous month" disabled={atCurrent} onClick={() => shift(-1)} className={arrow}>
-            <LuChevronLeft aria-hidden="true" />
+            <LuChevronLeft aria-hidden="true" className="size-3.5" />
           </button>
           <button type="button" aria-label="Next month" onClick={() => shift(1)} className={arrow}>
-            <LuChevronRight aria-hidden="true" />
+            <LuChevronRight aria-hidden="true" className="size-3.5" />
           </button>
         </div>
       </div>
@@ -579,18 +583,18 @@ function Calendar({ value, onPick, isOff, legend, startDay }: { value: string; o
                   setView({ y: d.getUTCFullYear(), m: d.getUTCMonth() });
                   setMonths(false);
                 }}
-                className={`min-h-11 cursor-pointer rounded-lg border text-hero-sub transition-colors ${on ? `${chosen} font-semibold` : "border-transparent hover:bg-brand/10"}`}
+                className={`min-h-11 cursor-pointer rounded-[10px] text-[14px] font-medium transition-colors ${on ? "bg-brand font-semibold text-[#0a0d12]" : "hover:bg-band"}`}
               >
                 {MONTHS[d.getUTCMonth()].slice(0, 3)}
-                {d.getUTCFullYear() !== ty && <span className="block text-hero-sub text-muted">{d.getUTCFullYear()}</span>}
+                {d.getUTCFullYear() !== ty && <span className="block text-[12px] font-normal opacity-70">{d.getUTCFullYear()}</span>}
               </button>
             );
           })}
         </div>
       ) : (
-        <div className="grid grid-cols-7 gap-1 text-center">
+        <div className="grid grid-cols-7 gap-0.5 text-center">
           {DAYS.map((d) => (
-            <span key={d} className="pb-1.5 text-hero-sub font-semibold text-muted">
+            <span key={d} className="py-1 text-[13px] font-semibold text-muted">
               {d}
             </span>
           ))}
@@ -609,21 +613,72 @@ function Calendar({ value, onPick, isOff, legend, startDay }: { value: string; o
                 aria-pressed={on}
                 aria-label={dayLabel(key)}
                 onClick={() => onPick(key)}
-                className={`relative mx-auto flex aspect-square w-full max-w-11 min-w-7 cursor-pointer items-center justify-center rounded-lg text-hero-sub font-medium transition-colors disabled:cursor-not-allowed disabled:text-ink/20 ${
-                  on ? "bg-brand font-bold text-[#07110c]" : "hover:bg-brand/15"
-                }`}
+                className={`relative grid h-10 cursor-pointer place-items-center rounded-[10px] text-[14px] transition-colors disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent ${
+                  on ? "bg-brand font-semibold text-[#0a0d12]" : "font-medium text-ink hover:bg-band"
+                } ${off ? "text-muted" : ""}`}
               >
                 {i + 1}
-                {key === todayKey && <span aria-hidden="true" className="absolute bottom-[10%] size-1 rounded-full bg-[#f5a524]" />}
+                {key === todayKey && <span aria-hidden="true" className="absolute bottom-[5px] size-1 rounded-full bg-[#f59e0b]" />}
               </button>
             );
           })}
         </div>
       )}
-      <p className="mt-3 flex items-center gap-[0.5em] text-hero-sub text-muted">
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-[#f5a524]" />
-        {legend}
-      </p>
+      <p className="m-0 px-1 pt-2 text-[12px] leading-normal text-muted">{legend}</p>
+    </div>
+  );
+}
+
+/** Morning / Afternoon switch. */
+function PeriodTabs({ value, onChange, names }: { value: number; onChange: (i: number) => void; names: string[] }) {
+  return (
+    <div role="tablist" aria-label="Time of day" className="inline-flex gap-0.5 rounded-full bg-band p-1">
+      {names.map((n, i) => (
+        <button
+          key={n}
+          type="button"
+          role="tab"
+          aria-selected={value === i}
+          onClick={() => onChange(i)}
+          className={`h-8 cursor-pointer rounded-full px-3.5 text-[13px] font-semibold transition-colors ${value === i ? "bg-card text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-muted"}`}
+        >
+          {n}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** One time button. */
+function TimeBtn({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      disabled={disabled}
+      onClick={onClick}
+      className={`grid h-11 cursor-pointer place-items-center rounded-xl border text-[14px] transition-colors disabled:cursor-default disabled:opacity-50 ${
+        on ? "border-brand bg-brand font-semibold text-[#0a0d12]" : "border-line font-medium text-ink hover:border-brand disabled:hover:border-line"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The right-hand card of the date step: the day's title, the Morning / Afternoon switch and the time buttons. */
+function TimeCard({ title, tabs, children, note }: { title: string; tabs?: ReactNode; children: ReactNode; note?: string }) {
+  return (
+    <div className="grid min-w-0 content-start gap-3.5 rounded-2xl border border-line p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <span className="grid gap-0.5">
+          <span className={tx.h2}>{title}</span>
+          <span className={tx.small}>West Africa Time (WAT)</span>
+        </span>
+        {tabs}
+      </div>
+      <div className="grid grid-cols-3 gap-2 bd:grid-cols-4">{children}</div>
+      {note && <p className="m-0 text-[12px] leading-normal text-muted">{note}</p>}
     </div>
   );
 }
@@ -650,38 +705,23 @@ export function formatTime(d: { hour: number | null; minute: number; ampm: strin
 function PreferredTimes() {
   const { data, set } = useBookingStore();
   const hasDate = !!data.date;
+  const [period, setPeriod] = useState(data.ampm === "PM" ? 1 : 0);
+  const group = TIME_GROUPS[period];
   return (
-    <div>
-      <p className="font-heading text-lead font-medium leading-tight">{hasDate ? dayLabel(data.date) : "Pick a date first"}</p>
-      <p className="mt-1 text-hero-sub text-muted">Times are in West Africa Time</p>
-      <div className={`mt-4 grid gap-5 ${hasDate ? "" : "pointer-events-none opacity-40"}`}>
-        {TIME_GROUPS.map((g) => (
-          <div key={g.name}>
-            <div className="mb-2 flex items-baseline justify-between gap-3 border-b border-ink/10 pb-2">
-              <h4 className="font-heading text-hero-sub font-semibold">{g.name}</h4>
-              <span className="text-hero-sub text-muted">{g.range}</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2 @min-[401px]:grid-cols-4">
-              {g.slots.map((sl) => {
-                const on = data.hour === sl.hour && data.minute === sl.minute && data.ampm === sl.ampm;
-                return (
-                  <button
-                    key={`${sl.hour}${sl.minute}${sl.ampm}`}
-                    type="button"
-                    disabled={!hasDate}
-                    aria-pressed={on}
-                    onClick={() => set({ hour: sl.hour, minute: sl.minute, ampm: sl.ampm })}
-                    className={`h-10 cursor-pointer rounded-lg text-hero-sub font-medium transition-colors ${on ? "bg-brand font-bold text-[#07110c]" : "bg-ink/6 hover:bg-brand/15"}`}
-                  >
-                    {sl.hour}:{pad(sl.minute)} {sl.ampm}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+    <TimeCard
+      title={hasDate ? dayLabel(data.date) : "Pick a date first"}
+      tabs={<PeriodTabs value={period} onChange={setPeriod} names={TIME_GROUPS.map((g) => g.name)} />}
+      note="This is the time you'd like. Our team confirms your appointment after payment."
+    >
+      {group.slots.map((sl) => {
+        const on = data.hour === sl.hour && data.minute === sl.minute && data.ampm === sl.ampm;
+        return (
+          <TimeBtn key={`${sl.hour}${sl.minute}${sl.ampm}`} on={on} disabled={!hasDate} onClick={() => set({ hour: sl.hour, minute: sl.minute, ampm: sl.ampm })}>
+            {sl.hour}:{pad(sl.minute)} {sl.ampm}
+          </TimeBtn>
+        );
+      })}
+    </TimeCard>
   );
 }
 
@@ -717,21 +757,18 @@ export function useSlots() {
 }
 
 /** Pick a published consultation slot: a calendar of the days that have one, then that day's times. */
-/** `mode` "both" shows the calendar beside the times; on a phone the step shows them one after the other ("calendar", then "times"), with `day` kept by the caller. */
 export function SlotPicker({
   slots,
   value,
   onPick,
   day: dayProp,
   onDay,
-  mode = "both",
 }: {
   slots: Slot[];
   value: string;
   onPick: (slot: Slot) => void;
   day?: string;
   onDay?: (day: string) => void;
-  mode?: "both" | "calendar" | "times";
 }) {
   const byDay = useMemo(() => {
     const m = new Map<string, Slot[]>();
@@ -747,53 +784,40 @@ export function SlotPicker({
   const setDay = onDay ?? setDayState;
   const firstDay = [...byDay.keys()].sort()[0] ?? "";
   const times = day ? (byDay.get(day) ?? []) : [];
+  const isPm = (s: Slot) => watParts(s.startsAt).time.endsWith("PM");
+  const [period, setPeriod] = useState<number | null>(null);
+  // Which half of the day is open: the one the visitor picked, else the one holding the chosen time, else the first half that has a time.
+  const open = period ?? (chosenSlot && times.includes(chosenSlot) ? (isPm(chosenSlot) ? 1 : 0) : times.length && times.every(isPm) ? 1 : 0);
+  const shown = times.filter((s) => isPm(s) === (open === 1));
 
   return (
-    <div className={`grid gap-3 ${mode === "both" ? "@xl:grid-cols-2" : ""}`}>
-      {mode !== "times" && (
-        <div className="min-w-0 rounded-[18px] border border-ink/10 bg-ink/3 p-4">
-          <Calendar value={day} onPick={setDay} isOff={(iso) => !byDay.has(iso)} legend="Days with a free time are shown in full" startDay={firstDay} />
-        </div>
-      )}
-      {mode !== "calendar" && (
-        <div className="min-w-0 rounded-[18px] border border-ink/10 bg-ink/3 p-4">
-          <p className="font-heading text-lead font-medium leading-tight">{day ? dayLabel(day) : "Pick a date first"}</p>
-          <p className="mt-1 text-hero-sub text-muted">Times are in West Africa Time</p>
-          <div className={`mt-4 grid grid-cols-3 gap-2 @min-[401px]:grid-cols-4 ${day ? "" : "pointer-events-none opacity-40"}`}>
-            {times.map((s) => {
-              const on = s.slotId === value;
-              return (
-                <button
-                  key={s.slotId}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => onPick(s)}
-                  className={`h-10 cursor-pointer rounded-lg text-hero-sub font-medium transition-colors ${on ? "bg-brand font-bold text-[#07110c]" : "bg-ink/6 hover:bg-brand/15"}`}
-                >
-                  {watParts(s.startsAt).time}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+    <div className="grid grid-cols-1 items-start gap-4 bk:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="min-w-0 rounded-2xl border border-line p-3.5">
+        <Calendar value={day} onPick={(d) => { setDay(d); setPeriod(null); }} isOff={(iso) => !byDay.has(iso)} legend="Today · days with a free time are shown in full" startDay={firstDay} />
+      </div>
+      <TimeCard
+        title={day ? dayLabel(day) : "Pick a date first"}
+        tabs={<PeriodTabs value={open} onChange={setPeriod} names={["Morning", "Afternoon"]} />}
+        note={day && shown.length === 0 ? `No ${open === 1 ? "afternoon" : "morning"} times on this day.` : "Showing a time doesn't hold it. Someone else may take it first; if so, you'll be asked to choose another."}
+      >
+        {shown.map((s) => (
+          <TimeBtn key={s.slotId} on={s.slotId === value} onClick={() => onPick(s)}>
+            {watParts(s.startsAt).time}
+          </TimeBtn>
+        ))}
+      </TimeCard>
     </div>
   );
 }
 
-function Toggle({ on, onChange, children }: { on: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+/** A tick-box card with a square tick, used for the consents. */
+function Check({ on, onChange, children }: { on: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-      className="flex w-full cursor-pointer items-center gap-[0.9em] rounded-[10px] border border-ink/10 bg-bg px-[1em] py-[0.85em] text-left text-hero-sub leading-snug transition-colors hover:border-ink/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
-    >
-      <span className="min-w-0 flex-1">{children}</span>
-      <span aria-hidden="true" className={`relative h-[1.6em] w-[2.8em] shrink-0 rounded-full transition-colors ${on ? "bg-brand" : "bg-ink/15"}`}>
-        <span className={`absolute left-[0.2em] top-[0.2em] size-[1.2em] rounded-full bg-white shadow transition-transform ${on ? "translate-x-[1.2em]" : ""}`} />
+    <button type="button" role="checkbox" aria-checked={on} onClick={() => onChange(!on)} className={`flex items-start gap-3 px-4 py-3.5 ${optCard(on)}`}>
+      <span className="mt-px">
+        <Tick on={on} square />
       </span>
+      <span className="min-w-0 flex-1 text-[15px] leading-normal text-ink">{children}</span>
     </button>
   );
 }
@@ -807,7 +831,7 @@ export function StepService() {
   const { data, set, config } = useBookingStore();
   const { prices } = usePlan();
   if (!config) return null;
-  const pkg =config.packages.find((p) => p.id === config.defaultPackageId) ?? config.packages[0];
+  const pkg = config.packages.find((p) => p.id === config.defaultPackageId) ?? config.packages[0];
   // "From" price: the default package with the first egg option, per cycle (the config's package lines do not include IVF).
   const fromMinor = prices && prices.eggs.length ? Math.round(prices.packageNgn * 100) : config.fullPackageFeeMinor;
   const products = [
@@ -818,31 +842,21 @@ export function StepService() {
       sub: `A one-to-one online session of ${config.slotMinutes} minutes with an AwaDoc doctor. Available in any country.`,
       hint: "Pick a time that suits you",
       off: false,
-      icon: (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="12" rx="2" />
-          <path d="M8 20h8M12 16v4" />
-        </svg>
-      ),
+      icon: "M4 5h16v11H4zM8 20h8M12 16v4",
     },
     {
       id: "package" as const,
       title: "Full treatment package",
       price: pkg ? <Naira minor={fromMinor} /> : null,
       sub: "Counselling, IVF and embryo testing (PGT-M) at IMSA, Abuja.",
-      hint: "Price depends on age. Our team confirms your date",
+      hint: "Price depends on your plan",
       off: !config.packageEnabled,
-      icon: (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z" />
-          <path d="M9 12l2 2 4-4" />
-        </svg>
-      ),
+      icon: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4",
     },
   ];
 
   return (
-    <div role="radiogroup" aria-label="What would you like to book?" className="grid gap-3 @xl:grid-cols-2">
+    <div role="radiogroup" aria-label="What would you like to book?" className="grid grid-cols-1 gap-3 bk:grid-cols-2">
       {products.map((p) => {
         const on = data.product === p.id;
         return (
@@ -853,25 +867,27 @@ export function StepService() {
             aria-checked={on}
             disabled={p.off}
             onClick={() => set({ product: p.id })}
-            className={`relative grid content-start gap-3 rounded-2xl border-2 p-4 text-left transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
-              p.off ? "cursor-not-allowed border-line bg-bg opacity-45" : `cursor-pointer ${on ? "border-brand bg-tint" : "border-line bg-card hover:border-brand/60"}`
-            }`}
+            className={`grid content-start gap-3.5 p-[18px] ${p.off ? "cursor-not-allowed rounded-[14px] border-[1.5px] border-line bg-bg opacity-45" : optCard(on)}`}
           >
-            <span className="flex items-center justify-between gap-3">
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-tint text-accent">{p.icon}</span>
-                <span className="font-heading text-fl-lead font-semibold">{p.title}</span>
-              </span>
+            <span className="flex items-center gap-3">
+              <IconBox>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={p.icon} />
+                </svg>
+              </IconBox>
+              <span className={`${tx.strong} flex-1`}>{p.title}</span>
               <Tick on={on} />
             </span>
-            <span className="text-fl-kicker leading-snug text-muted">{p.off ? "Not open for booking right now" : p.sub}</span>
+            <span className={`${tx.small} text-ink/80`}>{p.off ? "Not open for booking right now" : p.sub}</span>
             {p.price && !p.off && (
-              <span className="font-heading text-fl-lead leading-tight font-semibold">
-                {p.id === "package" && <span className="mr-1.5">From</span>}
-                {p.price}
+              <span className="flex items-baseline justify-between gap-2 border-t border-line pt-3">
+                <span className={tx.strong}>
+                  {p.id === "package" && <span className="mr-1">From</span>}
+                  {p.price}
+                </span>
+                <span className={`${tx.small} text-right`}>{p.hint}</span>
               </span>
             )}
-            {!p.off && <span className="text-fl-kicker text-muted">{p.hint}</span>}
           </button>
         );
       })}
@@ -879,46 +895,16 @@ export function StepService() {
   );
 }
 
-// True on a phone-sized screen, where the date and the time are asked one after the other instead of side by side.
-function useNarrow() {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
-    const update = () => setNarrow(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-  return narrow;
-}
-
 export function StepBook() {
   const { data, set, config } = useBookingStore();
   const slots = useSlots();
-  const narrow = useNarrow();
-  // On a phone: first the date, then (sliding in) the time.
-  const [panel, setPanel] = useState<"date" | "time">(() => (data.product === "virtual" ? (data.slotId ? "time" : "date") : data.date ? "time" : "date"));
   const [vday, setVday] = useState(() => (data.slotStartsAt ? watParts(data.slotStartsAt).day : ""));
   if (!config) return null;
 
-  const showDate = !narrow || panel === "date";
-  const showTime = !narrow || panel === "time";
-  const changeDate = narrow && panel === "time" && (
-    <button type="button" onClick={() => setPanel("date")} className="flex w-fit cursor-pointer items-center gap-1 text-hero-sub font-semibold text-accent">
-      <LuChevronLeft aria-hidden="true" className="size-4" />
-      Change date
-    </button>
-  );
-
   return (
-    <div key={narrow ? panel : "all"} className={`grid gap-[calc(26*var(--u))] ${narrow ? "book-page" : ""}`}>
+    <div className="grid gap-4">
       {data.product === "virtual" && (
-        <section className="grid gap-3">
-          <h3 className="font-heading text-hero-sub font-semibold">
-            {narrow ? (panel === "date" ? "Pick a date" : "Pick a time") : "Choose a date and time"}
-            <span className="text-[#e5532d]"> *</span>
-          </h3>
-          {changeDate}
+        <>
           {slots.status === "loading" && <Notice>Loading the free times...</Notice>}
           {slots.status === "error" && (
             <Notice>
@@ -930,56 +916,25 @@ export function StepBook() {
           )}
           {slots.status === "ready" && slots.items.length === 0 && <Notice>There are no free consultation times right now. Please check again soon, or book the full treatment package.</Notice>}
           {slots.status === "ready" && slots.items.length > 0 && (
-            <>
-              <SlotPicker
-                slots={slots.items}
-                value={data.slotId}
-                onPick={(s) => set({ slotId: s.slotId, slotStartsAt: s.startsAt })}
-                day={vday}
-                onDay={(d) => {
-                  setVday(d);
-                  if (narrow) setPanel("time");
-                }}
-                mode={!narrow ? "both" : panel === "date" ? "calendar" : "times"}
-              />
-              {showTime && <p className="text-hero-sub leading-snug text-muted">Showing a time doesn&apos;t hold it. Someone else may take it first; if so, you&apos;ll be asked to choose another.</p>}
-            </>
+            <SlotPicker slots={slots.items} value={data.slotId} onPick={(s) => set({ slotId: s.slotId, slotStartsAt: s.startsAt })} day={vday} onDay={setVday} />
           )}
-        </section>
+        </>
       )}
 
       {data.product === "package" && (
-        <section className="grid gap-3">
-          <h3 className="font-heading text-hero-sub font-semibold">
-            {narrow ? (panel === "date" ? "Pick a date" : "Pick a time") : "Your preferred date and time"}
-            <span className="text-[#e5532d]"> *</span>
-          </h3>
-          {changeDate}
-          <div className={`grid gap-3 ${!narrow ? "@xl:grid-cols-2" : ""}`}>
-            {showDate && (
-              <div className="min-w-0 rounded-[18px] border border-ink/10 bg-ink/3 p-4">
-                <Calendar
-                  value={data.date}
-                  onPick={(d) => {
-                    set({ date: d });
-                    if (narrow) setPanel("time");
-                  }}
-                  isOff={(iso) => packageDayOff(iso, config)}
-                  legend="Today · only days we can take bookings are shown"
-                  startDay={addDays(watToday(), config.minLeadDays)}
-                />
-              </div>
-            )}
-            {showTime && (
-              <div className="min-w-0 rounded-[18px] border border-ink/10 bg-ink/3 p-4">
-                <PreferredTimes />
-              </div>
-            )}
+        <div className="grid grid-cols-1 items-start gap-4 bk:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <div className="min-w-0 rounded-2xl border border-line p-3.5">
+            <Calendar
+              value={data.date}
+              onPick={(d) => set({ date: d })}
+              isOff={(iso) => packageDayOff(iso, config)}
+              legend="Today · only days we can take bookings are shown"
+              startDay={addDays(watToday(), config.minLeadDays)}
+            />
           </div>
-          {showTime && <p className="text-hero-sub leading-snug text-muted">This is the time you&apos;d like. Our team confirms your appointment after payment.</p>}
-        </section>
+          <PreferredTimes />
+        </div>
       )}
-
     </div>
   );
 }
@@ -987,22 +942,26 @@ export function StepBook() {
 // The consents are their own step, after the date and time.
 export function StepConsent() {
   const { data, set } = useBookingStore();
+  const all = data.consentCare && data.consentShare && data.consentAuthority;
   return (
-    // The text and boxes are sized from one font size that follows the free screen height, so all of it stays in view.
-    <section className="grid gap-[0.7em] text-[min(1rem,calc((100dvh-23rem)/24))] max-md:text-[min(1rem,calc((100dvh-25rem)/32))] [&_button]:text-[1em] [&_h3]:text-[1em]">
-      <h3 className="font-heading font-semibold">
-        Consent<span className="text-[#e5532d]"> *</span>
-      </h3>
-      <Toggle on={data.consentCare} onChange={(v) => set({ consentCare: v })}>
+    <section className="grid gap-2.5">
+      <Check on={data.consentCare} onChange={(v) => set({ consentCare: v })}>
         AwaDoc may process our genotype and health information to support our care.
-      </Toggle>
-      <Toggle on={data.consentShare} onChange={(v) => set({ consentShare: v })}>
+      </Check>
+      <Check on={data.consentShare} onChange={(v) => set({ consentShare: v })}>
         AwaDoc may share our file with IMSA.
-      </Toggle>
-      <Toggle on={data.consentAuthority} onChange={(v) => set({ consentAuthority: v })}>
+      </Check>
+      <Check on={data.consentAuthority} onChange={(v) => set({ consentAuthority: v })}>
         I have the authority to make this booking, and my partner knows I&apos;m booking for us.
-      </Toggle>
-      <DataProtectionModal className="flex w-fit cursor-pointer items-center gap-[0.5em] text-[0.95em] font-semibold text-accent underline underline-offset-4">Read how we protect your data</DataProtectionModal>
+      </Check>
+      <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-2">
+        {!all && (
+          <button type="button" onClick={() => set({ consentCare: true, consentShare: true, consentAuthority: true })} className="cursor-pointer text-[14px] font-semibold text-accent underline underline-offset-[3px]">
+            Agree to all
+          </button>
+        )}
+        <DataProtectionModal className="flex w-fit cursor-pointer items-center gap-2 text-[14px] font-semibold text-accent underline underline-offset-[3px]">Read how we protect your data</DataProtectionModal>
+      </div>
     </section>
   );
 }
@@ -1030,7 +989,7 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
   const initial = (name.trim()[0] ?? "?").toUpperCase();
 
   return (
-    <div className="grid min-w-0 content-start gap-[0.7em] rounded-2xl border border-line bg-band p-[0.9em]">
+    <div className={`grid min-w-0 content-start gap-3 rounded-2xl border bg-band p-3.5 ${file ? "border-brand/30" : "border-line"}`}>
       <input
         ref={ref}
         type="file"
@@ -1042,33 +1001,33 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
           e.target.value = "";
         }}
       />
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-[0.6em]">
-          <span aria-hidden="true" className="grid size-[1.9em] shrink-0 place-items-center rounded-full bg-tint text-[0.8em] font-bold text-accent">
-            {initial}
-          </span>
-          <span className="truncate text-[0.95em] font-semibold">{name}&apos;s report</span>
+      <div className="flex items-center gap-2.5">
+        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-tint text-[13px] font-bold text-accent">
+          {initial}
         </span>
-        <span className={`shrink-0 text-[0.8em] font-semibold ${file ? "text-accent" : "text-muted"}`}>{file ? "Added" : "Not added"}</span>
+        <span className={`${tx.strong} min-w-0 flex-1 truncate`}>{name}&apos;s report</span>
+        <span className={`shrink-0 text-[13px] font-semibold ${file ? "text-accent" : "text-muted"}`}>{file ? "Added" : "Not added"}</span>
       </div>
       {file ? (
-        <div className={`flex items-center gap-[0.8em] rounded-xl border p-[0.8em] ${chosen}`}>
-          <span className={`flex size-[2.4em] shrink-0 items-center justify-center rounded-lg text-[0.8em] font-bold ${isPdf ? "bg-[#fdecec] text-[#b23a3f]" : "bg-brand/15 text-accent"}`}>{isPdf ? "PDF" : "IMG"}</span>
-          <span className="min-w-0 flex-1 text-[0.9em]">
-            <span className="block truncate font-semibold text-ink">{file.name}</span>
-            <span className="block text-muted">{fileSize(file.size)}</span>
+        <div className="flex items-center gap-2.5 rounded-xl border border-brand/30 bg-card py-2.5 pr-2.5 pl-3">
+          <span className={`grid h-[38px] w-[34px] shrink-0 place-items-center rounded-lg text-[12px] font-bold ${isPdf ? "bg-[#fdecec] text-[#b23a3f]" : "bg-tint text-accent"}`}>{isPdf ? "PDF" : "IMG"}</span>
+          <span className="grid min-w-0 flex-1">
+            <span className={`${tx.label} truncate`}>{file.name}</span>
+            <span className={tx.small}>{fileSize(file.size)}</span>
           </span>
           <button
             type="button"
             onClick={() => onPick(null)}
             aria-label={`Remove ${file.name}`}
-            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-[#fdecec] hover:text-[#b23a3f]"
+            className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-ink transition-colors hover:bg-band"
           >
-            <LuTrash2 aria-hidden="true" />
+            <LuTrash2 aria-hidden="true" className="size-4" />
           </button>
         </div>
       ) : (
-        <div
+        <button
+          type="button"
+          onClick={() => ref.current?.click()}
           onDragOver={(e) => {
             e.preventDefault();
             setOver(true);
@@ -1079,26 +1038,19 @@ function UploadTile({ name, file, onPick }: { name: string; file: File | null; o
             setOver(false);
             choose(e.dataTransfer.files?.[0]);
           }}
-          className={`grid justify-items-center gap-[0.35em] rounded-xl border border-dashed px-[0.8em] py-[1em] text-center transition-colors ${over ? "border-brand bg-brand/10" : "border-ink/25 bg-card"}`}
+          className={`grid cursor-pointer justify-items-center gap-1.5 rounded-[14px] border-[1.5px] border-dashed px-3.5 py-[18px] text-center transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30 ${over ? "border-brand bg-tint" : "border-ink/20 bg-card hover:border-brand hover:bg-tint"}`}
         >
-          <span aria-hidden="true" className="grid size-[2.3em] place-items-center rounded-lg bg-tint text-accent">
-            <LuUpload className="size-[1.1em]" />
+          <IconBox>
+            <LuUpload aria-hidden="true" className="size-[18px]" />
+          </IconBox>
+          <span className={tx.strong}>
+            <span className="max-bk:hidden">Drop a file or browse</span>
+            <span className="hidden max-bk:inline">Tap to add a file</span>
           </span>
-          <span className="text-[0.9em] font-semibold">
-            <span className="max-md:hidden">Drop a file here or browse</span>
-            <span className="hidden max-md:inline">Tap to add a photo or PDF</span>
-          </span>
-          <span className="text-[0.8em] text-muted">PDF, JPG or PNG · up to 20 MB</span>
-          <button
-            type="button"
-            onClick={() => ref.current?.click()}
-            className="mt-[0.3em] inline-flex h-[2.5em] cursor-pointer items-center rounded-full bg-[#0a0d12] px-[1.3em] text-[0.9em] font-semibold text-white transition-colors hover:bg-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 in-data-[theme=dark]:bg-[#f2f4f7] in-data-[theme=dark]:text-[#0a0d12]"
-          >
-            Choose file
-          </button>
-        </div>
+          <span className={tx.small}>PDF, JPG or PNG · up to 20 MB</span>
+        </button>
       )}
-      {error && <em className="text-[0.85em] not-italic text-[#b23a3f]">{error}</em>}
+      {error && <em className="text-[13px] not-italic text-[#d92d20]">{error}</em>}
     </div>
   );
 }
@@ -1108,33 +1060,24 @@ export function StepLabs() {
   const added = [data.report1, data.report2].filter(Boolean).length;
 
   return (
-    // One font size that follows the free screen height, so the whole step stays in view.
-    <div className="grid gap-[0.9em] text-[min(1rem,calc((100dvh-22rem)/21))] max-md:text-[min(1rem,calc((100dvh-25rem)/31))]">
+    <div className="grid gap-4">
       {config?.reportsAvailable ? (
         <>
-          <section className="grid gap-[0.6em]">
-            <div className="flex flex-wrap items-center justify-between gap-x-[1em] gap-y-[0.4em]">
-              <h3 className="m-0 flex flex-wrap items-center gap-[0.6em] font-heading text-[1em] font-semibold">
-                Genotype lab reports
-                <span className="rounded-full bg-tint px-[0.7em] py-[0.15em] text-[0.8em] font-semibold text-accent">Recommended</span>
-              </h3>
-              <span className="flex items-center gap-[0.6em] text-[0.8em] text-muted">
-                <span aria-hidden="true" className="block h-[0.4em] w-[4.5em] overflow-hidden rounded-full bg-line">
-                  <span className="block h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${(added / 2) * 100}%` }} />
-                </span>
-                {added} of 2 added
-              </span>
-            </div>
-            <p className="m-0 text-[0.85em] text-muted">Haemoglobin electrophoresis or HPLC result for each partner</p>
-            <div className="grid gap-[0.7em] md:grid-cols-2">
-              <UploadTile name={data.first1.trim() || "Your"} file={data.report1} onPick={(f) => set({ report1: f })} />
-              <UploadTile name={data.first2.trim() || "Partner"} file={data.report2} onPick={(f) => set({ report2: f })} />
-            </div>
-          </section>
-          <p className="m-0 flex items-center gap-[0.6em] rounded-xl bg-tint px-[0.9em] py-[0.6em] text-[0.85em] text-muted">
-            <LuLock aria-hidden="true" className="size-[1.1em] shrink-0 text-accent" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <h3 className={tx.h2}>Genotype reports</h3>
+              <span className="inline-flex h-[22px] items-center rounded-full bg-tint px-2 text-[12px] font-semibold text-accent">Recommended</span>
+            </span>
+            <span className="text-[13px] font-semibold text-ink">{added} of 2 added</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 bk:grid-cols-2">
+            <UploadTile name={data.first1.trim() || "Your"} file={data.report1} onPick={(f) => set({ report1: f })} />
+            <UploadTile name={data.first2.trim() || "Partner"} file={data.report2} onPick={(f) => set({ report2: f })} />
+          </div>
+          <p className="m-0 flex items-start gap-2.5 rounded-xl bg-band px-3.5 py-3 text-[13px] leading-normal text-muted">
+            <LuLock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-accent" />
             <span>
-              Only our care team can open your reports.{" "}
+              Only our care team can open your reports. No report yet? Skip this and we&apos;ll arrange your test.{" "}
               <DataProtectionModal className="inline cursor-pointer font-semibold text-accent underline underline-offset-4">How we protect them</DataProtectionModal>
             </span>
           </p>
@@ -1148,29 +1091,37 @@ export function StepLabs() {
 
 // ---- Step 7: review and pay ----------------------------------------------------------------
 
-function PayCard({ icon, title, onEdit, rows }: { icon: ReactNode; title: string; onEdit?: () => void; rows: [string, string][] }) {
+const ICONS = {
+  clip: "M9 4h6v3H9zM6 6h12v15H6zM9 12h6M9 16h4",
+  users: "M15 19v-1a4 4 0 00-8 0v1M11 11a3 3 0 100-6 3 3 0 000 6zM21 19v-1a4 4 0 00-3-3.9M16 5.1a3 3 0 010 5.8",
+  pin: "M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11zM12 12a2 2 0 100-4 2 2 0 000 4z",
+  cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+};
+
+type Group = { title: string; icon: string; onEdit: () => void; rows: [string, string][] };
+
+function ReviewGroups({ groups }: { groups: Group[] }) {
   return (
-    <section className="grid h-full min-w-0 grid-rows-[auto_1fr] gap-3 rounded-2xl border border-line bg-card p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="m-0 flex items-center gap-2 font-heading text-hero-sub font-semibold">
-          <span className="grid size-6 place-items-center rounded-md bg-tint text-accent">{icon}</span>
-          {title}
-        </h3>
-        {onEdit && (
-          <button type="button" onClick={onEdit} className="cursor-pointer text-fl-kicker font-semibold text-accent hover:underline">
+    <div className="overflow-hidden rounded-2xl border border-line">
+      {groups.map((g, i) => (
+        <section key={g.title} className={`grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 p-4 ${i ? "border-t border-line" : ""}`}>
+          <div className="grid min-w-0 gap-2">
+            <h3 className={`${tx.h2} leading-9`}>{g.title}</h3>
+            <dl className="m-0 flex flex-wrap gap-x-10 gap-y-3">
+              {g.rows.map(([k, v]) => (
+                <div key={k} className="max-w-full min-w-0">
+                  <dt className={tx.small}>{k}</dt>
+                  <dd className={`${tx.label} m-0 mt-0.5 font-semibold wrap-anywhere`}>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <button type="button" onClick={g.onEdit} aria-label={`Edit ${g.title}`} className="h-9 cursor-pointer rounded-full px-3.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-band">
             Edit
           </button>
-        )}
-      </div>
-      <dl className="m-0 grid content-start gap-2 text-fl-small">
-        {rows.map(([k, v]) => (
-          <div key={k} className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] items-baseline gap-x-4">
-            <dt className="text-muted">{k}</dt>
-            <dd className="m-0 text-right font-semibold wrap-break-word">{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -1207,136 +1158,167 @@ export function StepPay() {
   const discountBps = pricing ? (po?.discountBps ?? 0) : (cost?.discountBps ?? 0);
   const total = pricing ? pricing.amountMinor : virtual ? (config?.virtualFeeMinor ?? 0) : toMinor(cost?.total ?? 0);
 
-  const sessionRows: [string, string][] = virtual
-    ? [
-        ["Service", what],
-        ["Time", when],
-      ]
-    : [
-        ["Service", what],
-        ...(cost
-          ? ([
-              ["Cycles", `${cost.cycles}${cost.discountBps ? ` (save ${cost.discountBps / 100}%)` : ""}`],
-              ...(cost.egg ? [["Eggs", cost.egg.name]] : []),
-              ["Medication", plan?.med ? "Included" : "Not included"],
-            ] as [string, string][])
-          : []),
-        ["Preferred time", when],
-      ];
   // The booking is saved: the review is not shown a second time. This is the payment screen, with the booking number; its button does the same as Pay in the footer.
   if (receipt)
     return (
       <div className="grid gap-4">
-        <div className="grid gap-3.5 rounded-2xl bg-band p-[clamp(1rem,3dvh,1.75rem)] max-md:p-5">
-          <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-muted uppercase">Payment partner checkout · external page</p>
-          <p className="m-0 font-heading text-[clamp(1.75rem,1.3rem+1.8vw,2.5rem)] leading-none font-semibold tracking-tight tabular-nums">
+        <div className="grid gap-3.5 rounded-2xl bg-band p-5">
+          <p className={`m-0 ${tx.over}`}>Payment partner checkout · external page</p>
+          <p className={tx.num}>
             <Naira minor={receipt.pricing.amountMinor} />
           </p>
-          <p className="m-0 text-fl-small text-muted">
+          <p className={tx.small}>
             AwaDoc Genomics · <span className="font-mono font-semibold text-ink">{receipt.reference}</span>
           </p>
-          <div className="grid gap-2.5 @xl:grid-cols-2">
-            <span className="flex min-h-11 items-center rounded-xl border border-line bg-card px-3.5 py-2 text-fl-small leading-snug text-muted">Card · Bank transfer · Mobile money</span>
-            <span className="flex h-11 items-center rounded-xl border border-line bg-card px-3.5 text-fl-small text-muted">Payment details</span>
+          <div className="grid grid-cols-1 gap-2.5 bk:grid-cols-2">
+            <span className="flex min-h-11 items-center rounded-xl border border-line bg-card px-3.5 py-2 text-[13px] leading-snug text-muted">Card · Bank transfer · Mobile money</span>
+            <span className="flex h-11 items-center rounded-xl border border-line bg-card px-3.5 text-[13px] text-muted">Payment details</span>
           </div>
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("booking:pay"))}
             disabled={working}
-            className="flex h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0a0d12] text-btn font-semibold text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-60 in-data-[theme=dark]:bg-[#f2f4f7] in-data-[theme=dark]:text-[#0a0d12]"
+            className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-brand text-[15px] font-semibold text-[#0a0d12] transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
             {working ? (
               "Opening payment..."
             ) : (
               <>
+                <LuLock aria-hidden="true" className="size-4" />
                 Pay <Naira minor={receipt.pricing.amountMinor} />
               </>
             )}
           </button>
         </div>
-        <p className="m-0 text-fl-small leading-snug text-muted">The payment page opens in a new tab. Please keep this window open: your confirmation shows here as soon as the payment goes through.</p>
+        <p className={tx.small}>The payment page opens in a new tab. Please keep this window open: your confirmation shows here as soon as the payment goes through.</p>
       </div>
     );
-  const edit = (n: number) => () => goTo(n);
-  const note = (icon: ReactNode, text: ReactNode) => (
-    <p className="m-0 flex items-start gap-2.5 text-fl-small leading-snug">
-      <span className="mt-0.5 shrink-0 text-accent">{icon}</span>
-      <span>{text}</span>
-    </p>
-  );
+
+  const dep = data.who === "dependent";
+  const groups: Group[] = [
+    ...(!virtual && cost && plan
+      ? [
+          {
+            title: "Your plan",
+            icon: ICONS.clip,
+            onEdit: () => goTo(2),
+            rows: [
+              ["Cycles", `${cycleLabel(cost.cycles)} ${cost.cycles === 1 ? "cycle" : "cycles"}${cost.discountBps ? ` · save ${cost.discountBps / 100}%` : ""}`],
+              ...(cost.egg ? [["Eggs", cost.egg.name]] : []),
+              ["Medication", plan.med ? `Yes, age ${cost.band.label}` : "Not included"],
+            ] as [string, string][],
+          },
+        ]
+      : []),
+    {
+      title: "People",
+      icon: ICONS.users,
+      onEdit: () => goTo(4),
+      rows: dep
+        ? [
+            ["Main contact", contact],
+            ["Patient", `${data.patientFirst.trim()} ${data.patientLast.trim()}`.trim() || "—"],
+          ]
+        : [
+            ["Main contact", contact],
+            ["Partner", `${data.first2.trim()} ${data.last2.trim()}`.trim() || "—"],
+            ["Genotypes", `${data.geno1 || "?"} and ${data.geno2 || "?"}`],
+          ],
+    },
+    {
+      title: "Contact",
+      icon: ICONS.pin,
+      onEdit: () => goTo(7),
+      rows: [
+        ["Email", data.email.trim() || "—"],
+        ["WhatsApp", data.phone.trim() ? `${data.dial} ${data.phone.trim()}` : "—"],
+        ["City", data.city.trim() || "—"],
+      ],
+    },
+    {
+      title: virtual ? "Session" : "Appointment",
+      icon: ICONS.cal,
+      onEdit: () => goTo(9),
+      rows: [
+        [virtual ? "Where" : "Clinic", virtual ? "Online" : "IMSA, Abuja"],
+        [virtual ? "Time" : "Requested start", when],
+      ],
+    },
+  ];
+
+  const itemsTitle = virtual ? "Order summary" : cycles > 1 ? "Each cycle includes" : "Your package includes";
+  const mutedWhite = "text-[#8a93a0]";
 
   return (
-    <div className="grid gap-4">
-      <div className="overflow-hidden rounded-2xl border border-line bg-card">
-        <div className="flex flex-wrap items-start justify-between gap-3 bg-linear-to-br from-tint to-card p-5">
-          <div>
-            <p className="m-0 text-fl-kicker text-muted">{estimate ? "Estimated amount" : "Amount due"}</p>
-            <p className="m-0 mt-1 font-heading text-[clamp(1.75rem,1.3rem+1.8vw,2.5rem)] leading-none font-semibold tracking-tight tabular-nums">
-              <Naira minor={total} />
-            </p>
-            <p className="m-0 mt-1.5 text-fl-kicker text-muted">One payment</p>
-          </div>
-        </div>
-        <div className="p-5 pt-4">
-          <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-muted uppercase">What you&apos;re paying for</p>
-          <ul className="m-0 mt-2 grid list-none gap-2.5 p-0 text-fl-small">
+    <div className="grid grid-cols-1 items-start gap-5 bd:grid-cols-[minmax(0,1fr)_360px]">
+      <ReviewGroups groups={groups} />
+      <aside aria-label="Order summary" className="overflow-hidden rounded-[20px] bg-[#1d1d29] text-[#c9cfd8] in-data-[theme=dark]:bg-[#0b0e13] bd:sticky bd:top-28">
+        <div className="px-5 pt-[18px] pb-2">
+          <span className={`${tx.over} text-[#8a93a0]`}>{itemsTitle}</span>
+          <dl className="m-0 mt-2 grid">
             {lines.map((l, i) => (
-              <li key={`${l.name}-${i}`} className="flex justify-between gap-3">
-                <span className="min-w-0">
-                  <span className="block font-semibold">{l.name}</span>
-                  {l.sub && <span className="block text-fl-kicker text-muted">{l.sub}</span>}
-                </span>
-                <span className="shrink-0 font-semibold tabular-nums">
+              <div key={`${l.name}-${i}`} className="flex justify-between gap-3 py-[7px]">
+                <dt className="text-[14px]">{l.name}</dt>
+                <dd className="m-0 text-[14px] font-semibold whitespace-nowrap text-white tabular-nums">
                   <Naira minor={l.minor} />
-                </span>
-              </li>
+                </dd>
+              </div>
             ))}
             {cycles > 1 && subtotal > 0 && (
-              <li className="flex justify-between gap-3 border-t border-dashed border-line pt-2.5 text-muted">
-                <span>Per cycle × {cycles} cycles</span>
-                <span className="tabular-nums">
+              <div className="flex justify-between gap-3 py-[7px]">
+                <dt className="text-[14px]">× {cycles} cycles</dt>
+                <dd className="m-0 text-[14px] font-semibold whitespace-nowrap text-white tabular-nums">
                   <Naira minor={subtotal} />
-                </span>
-              </li>
+                </dd>
+              </div>
             )}
             {discount > 0 && (
-              <li className="flex justify-between gap-3 text-accent">
-                <span>Discount ({discountBps / 100}%)</span>
-                <span className="tabular-nums">
+              <div className="flex justify-between gap-3 py-[7px]">
+                <dt className="text-[14px]">Plan discount ({discountBps / 100}%)</dt>
+                <dd className="m-0 text-[14px] font-semibold whitespace-nowrap text-[#3fd0b1] tabular-nums">
                   −<Naira minor={discount} />
-                </span>
-              </li>
+                </dd>
+              </div>
             )}
-          </ul>
-          <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-line pt-3">
-            <span className="font-semibold">Total</span>
-            <span className="font-heading text-fl-lead font-semibold tabular-nums">
+          </dl>
+        </div>
+        <div className="grid gap-3.5 border-t border-white/8 bg-white/4 px-5 pt-4 pb-5">
+          <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
+            <span className="grid gap-0.5">
+              <span className={`text-[13px] ${mutedWhite}`}>{estimate ? "Estimated total" : "Total to pay"}</span>
+              <span className={`text-[13px] ${mutedWhite}`}>{cycles > 1 ? `${ngn(total / 100 / cycles)} per cycle · one payment` : "One payment"}</span>
+            </span>
+            <span className={`${tx.num} text-white`}>
               <Naira minor={total} />
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("booking:pay"))}
+            disabled={working}
+            className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-brand text-[15px] font-semibold text-[#0a0d12] transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60 max-bd:hidden"
+          >
+            <LuLock aria-hidden="true" className="size-4" />
+            {working ? "Saving..." : "Confirm booking"}
+          </button>
+          <span className={`flex items-center gap-2 text-[12px] ${mutedWhite}`}>
+            <LuShieldCheck aria-hidden="true" className="size-3.5 shrink-0 text-brand" />
+            Charged once · Card, bank transfer or mobile money
+          </span>
+          {virtual && data.slotStartsAt && (
+            <span className={`flex items-start gap-2 text-[12px] ${mutedWhite}`}>
+              <LuClock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              We hold your time for 15 minutes while you pay.
+            </span>
+          )}
+          {estimate && (
+            <span className={`flex items-start gap-2 text-[12px] ${mutedWhite}`}>
+              <LuClock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              When you confirm, we save your booking and show the exact price. Nothing is charged until you press Pay.
+            </span>
+          )}
         </div>
-      </div>
-
-      <div className="grid items-stretch gap-3 @xl:grid-cols-2">
-        <PayCard
-          icon={<LuUsers aria-hidden="true" className="size-3.5" />}
-          title="People"
-          onEdit={edit(3)}
-          rows={[
-            ["For", data.who === "dependent" ? "Someone else" : "Myself"],
-            ["Main contact", contact],
-          ]}
-        />
-        <PayCard icon={<LuCalendarDays aria-hidden="true" className="size-3.5" />} title="Session" onEdit={edit(9)} rows={sessionRows} />
-      </div>
-
-      <div className="grid gap-2.5 rounded-2xl bg-band p-4 text-muted">
-        {note(<LuShieldCheck aria-hidden="true" className="size-4" />, "You'll only ever be charged once for this booking.")}
-        {note(<LuCreditCard aria-hidden="true" className="size-4" />, "Pay by card, bank transfer or mobile money on our secure partner page. Your bank converts if you pay from abroad.")}
-        {virtual && data.slotStartsAt
-          ? note(<LuClock aria-hidden="true" className="size-4" />, `We hold ${watLabel(data.slotStartsAt)} for you for 15 minutes while you pay.`)
-          : estimate && note(<LuClock aria-hidden="true" className="size-4" />, "When you confirm, we save your booking and show the exact price, worked out from the woman's year of birth. Nothing is charged until you press Pay.")}
-      </div>
+      </aside>
     </div>
   );
 }

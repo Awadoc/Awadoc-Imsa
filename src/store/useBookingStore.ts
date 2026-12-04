@@ -135,6 +135,13 @@ interface BookingState {
   /** The plan built on the pricing page (cycles, egg source, medication), used for a package booking. null: the defaults (one cycle, own eggs, no medication). */
   plan: StoredPlan | null;
   setPlan: (plan: StoredPlan | null) => void;
+  /** The plan the visitor arrived with from the pricing page (kept so they can go back to it after changing the plan). null: they did not come from pricing. */
+  pricingPlan: StoredPlan | null;
+  /** Sets the plan and remembers it as the pricing page's plan. */
+  setPricingPlan: (plan: StoredPlan) => void;
+  /** True once the visitor opened the plan's choices (Change plan) instead of the pricing summary. */
+  planEdit: boolean;
+  setPlanEdit: (v: boolean) => void;
   /** The six digits typed on the email check step (the footer's Verify email button checks them). */
   emailCode: string;
   setEmailCode: (code: string) => void;
@@ -166,6 +173,10 @@ export const useBookingStore = create<BookingState>((set) => ({
   payment: null,
   plan: null,
   setPlan: (plan) => set({ plan }),
+  pricingPlan: null,
+  setPricingPlan: (plan) => set({ plan, pricingPlan: plan, planEdit: false }),
+  planEdit: false,
+  setPlanEdit: (planEdit) => set({ planEdit }),
   emailCode: "",
   setEmailCode: (emailCode) => set({ emailCode }),
   working: false,
@@ -185,7 +196,7 @@ export const useBookingStore = create<BookingState>((set) => ({
   next: () => set((s) => ({ step: Math.min(s.step + 1, TOTAL_STEPS + 1), dir: "forward" })),
   back: () => set((s) => ({ step: Math.max(s.step - 1, 1), dir: "back" })),
   goTo: (step) => set((s) => ({ step, dir: step < s.step ? "back" : "forward" })),
-  reset: () => set({ step: 1, dir: "forward", data: EMPTY, proof: null, idem: null, receipt: null, payment: null, plan: null, emailCode: "" }),
+  reset: () => set({ step: 1, dir: "forward", data: EMPTY, proof: null, idem: null, receipt: null, payment: null, plan: null, pricingPlan: null, planEdit: false, emailCode: "" }),
 }));
 
 /** True while the email proof is still good: the code was accepted, and less than 15 minutes ago. */

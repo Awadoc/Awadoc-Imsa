@@ -9,15 +9,31 @@ type Icon = ComponentType<{ className?: string }>;
 // The look of a chosen option everywhere in the booking form (mint tint, like the EHR's Add patient).
 export const chosen = "border-brand/55 bg-brand/10 text-accent";
 
-// White boxes with a thin border; mint ring on focus.
+// 48px boxes with a 12px radius and a thin border; mint ring on focus. 16px text on a phone (so iOS doesn't zoom in), 15px otherwise.
 export const inputBase =
-  "h-11 w-full min-w-0 rounded-[10px] border border-ink/15 bg-bg text-hero-sub outline-none transition-all duration-200 placeholder:text-muted/60 hover:border-ink/30 focus:border-brand focus:ring-[3px] focus:ring-brand/20 motion-reduce:transition-none";
+  "h-12 w-full min-w-0 rounded-xl border border-ink/20 bg-bg text-[16px] bk:text-[15px] text-ink outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-muted/70 hover:border-ink/30 focus:border-brand focus:ring-[3px] focus:ring-brand/25 motion-reduce:transition-none";
 
+/** A selectable card (radio, checkbox or switch row): 1.5px border, mint when on. */
+export const optCard = (on: boolean) =>
+  `cursor-pointer rounded-[14px] border-[1.5px] text-left transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30 ${
+    on ? "border-brand bg-tint" : "border-line bg-card hover:border-ink/25"
+  }`;
+
+/** The design's text sizes for the booking flow. */
+export const tx = {
+  title: "m-0 font-heading text-[20px] leading-[1.3] font-semibold tracking-[-0.015em] text-ink",
+  h2: "m-0 text-[15px] leading-[1.4] font-semibold text-ink",
+  strong: "text-[15px] leading-[1.4] font-semibold text-ink",
+  body: "text-[15px] leading-normal text-muted",
+  label: "text-[14px] leading-[1.4] font-medium text-ink",
+  small: "m-0 text-[13px] leading-normal text-muted",
+  over: "text-[12px] font-semibold tracking-[0.08em] uppercase text-muted",
+  num: "font-heading text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums text-ink",
+};
 
 export function Required() {
   return (
-    <span aria-hidden="true" className="text-[#e5532d]">
-      {" "}
+    <span aria-hidden="true" className="ml-0.5 text-[#d92d20]">
       *
     </span>
   );
@@ -37,14 +53,14 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="grid min-w-0 gap-1.25">
-      <span className="text-micro text-muted">
+    <label className="grid min-w-0 gap-2">
+      <span className={tx.label}>
         {label}
         {required && <Required />}
-        {optional && <span className="font-normal"> · optional</span>}
+        {optional && <span className="text-[13px] font-normal text-muted"> · optional</span>}
       </span>
       {children}
-      {hint && <span className="text-fl-kicker leading-snug text-muted">{hint}</span>}
+      {hint && <span className="text-[13px] leading-snug text-muted">{hint}</span>}
     </label>
   );
 }
@@ -77,7 +93,7 @@ export function SelectInput({
   placeholder,
   className = "",
   optionIcon,
-  drop = "auto",
+  drop = "down",
   "aria-label": ariaLabel,
 }: {
   icon?: Icon;
@@ -200,7 +216,7 @@ export function SelectInput({
             input.current?.blur();
           } else input.current?.focus();
         }}
-        className={`absolute right-[calc(12*var(--u))] top-1/2 size-[1.1em] -translate-y-1/2 cursor-pointer text-muted transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+        className={`absolute right-3.5 top-1/2 size-4 -translate-y-1/2 cursor-pointer text-muted transition-transform duration-200 ${open ? "rotate-180" : ""}`}
       />
       {open &&
         box &&
@@ -209,10 +225,10 @@ export function SelectInput({
             data-pick-menu=""
             role="listbox"
             style={{ left: box.left, top: box.top, bottom: box.bottom, width: box.width, maxHeight: box.max }}
-            className="book-pop booking-scope fixed z-70 overflow-y-auto overscroll-contain rounded-[calc(14*var(--u))] border border-ink/10 bg-bg p-1.5 font-sans text-ink shadow-[0_24px_50px_-18px_rgba(0,50,40,0.45)] sleek-scroll"
+            className="book-pop booking-scope fixed z-70 overflow-y-auto overscroll-contain rounded-[14px] border border-ink/10 bg-bg p-1.5 font-sans text-ink shadow-[0_24px_50px_-18px_rgba(0,50,40,0.45)] sleek-scroll"
           >
             {shown.length === 0 ? (
-              <p className="p-2.5 text-hero-sub text-muted">No match</p>
+              <p className="p-2.5 text-[15px] text-muted">No match</p>
             ) : (
               shown.map((o, i) => (
                 <button
@@ -223,7 +239,7 @@ export function SelectInput({
                   onMouseEnter={() => setActive(i)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(o)}
-                  className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-hero-sub ${
+                  className={`flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[15px] ${
                     o === value ? "bg-brand/12 font-semibold text-accent" : ""
                   } ${i === active ? (o === value ? "bg-brand/20" : "bg-brand/10") : ""}`}
                 >
@@ -240,21 +256,26 @@ export function SelectInput({
 }
 
 /** A circle that shows a tick when chosen (radio style). */
-export function Tick({ on }: { on: boolean }) {
+export function Tick({ on, square }: { on: boolean; square?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex size-[1.5em] shrink-0 items-center justify-center rounded-full border transition-colors ${
-        on ? "border-brand bg-brand text-[#07110c]" : "border-ink/20 bg-bg"
+      className={`flex size-5 shrink-0 items-center justify-center border-[1.5px] transition-colors ${square ? "rounded-md" : "rounded-full"} ${
+        on ? "border-brand bg-brand text-[#0a0d12]" : "border-ink/20 bg-bg"
       }`}
     >
       {on && (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" className="size-[60%]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" className="size-[11px]">
           <path d="M5 12.5l4.5 4.5L19 7.5" />
         </svg>
       )}
     </span>
   );
+}
+
+/** The mint square tile that holds an option's icon. */
+export function IconBox({ children }: { children: ReactNode }) {
+  return <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-tint text-accent">{children}</span>;
 }
 
 /** Decorative icons are not drawn in the booking form. Kept so callers need no change. */
@@ -264,8 +285,12 @@ export function IconTile(_props: { icon?: Icon; className?: string }) {
 
 export function Notice({ children }: { icon?: Icon; children: ReactNode }) {
   return (
-    <div className="rounded-[calc(14*var(--u))] border border-ink/10 bg-ink/3 px-[1em] py-[0.7em] text-[clamp(0.6875rem,0.55rem+0.5vw,0.8125rem)] leading-snug text-muted">
-      {children}
+    <div className="flex items-start gap-2.5 rounded-xl bg-band px-3.5 py-3 text-[13px] leading-normal text-muted">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="mt-0.5 size-4 shrink-0">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5M12 8h.01" />
+      </svg>
+      <span className="min-w-0">{children}</span>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import Logo from "@/components/Logo";
 import ThemeToggle from "@/components/ThemeToggle";
 import { getPaymentStatus, registerBooking, startPayment } from "@/app/actions/imsa";
@@ -31,35 +31,29 @@ import {
   StepHealth,
 } from "@/components/booking/steps";
 import { dayLabel } from "@/lib/imsa/map";
-import { Notice } from "@/components/booking/fields";
+import { Notice, tx } from "@/components/booking/fields";
 import { ngn, usePlan } from "@/components/booking/PlanPicker";
 import { landingPricesFrom } from "@/lib/imsa/landingPrices";
-import { planFromParams } from "@/lib/pricingPlan";
+import { cycleLabel, planFromParams } from "@/lib/pricingPlan";
 
 const STEPS: { title: string; sub: string; Body: ComponentType; wide?: boolean }[] = [
-  { title: "What would you like to book?", sub: "You can start with counselling and book treatment later.", Body: StepService },
-  { title: "Your plan", sub: "Your final price depends on these choices.", Body: StepPlan },
-  { title: "Who is this booking for?", sub: "You'll always be the main contact for this booking.", Body: StepWho },
-  { title: "About you", sub: "Tell us about you first. Your partner is next.", Body: StepAbout },
-  { title: "Your health details", sub: "", Body: StepHealth },
-  { title: "Your partner's information", sub: "", Body: StepPartner },
-  { title: "Where do you live?", sub: "", Body: StepLocation },
+  { title: "What would you like to book?", sub: "Start with counselling, or book the full treatment package.", Body: StepService },
+  { title: "Your plan", sub: "Choose your cycles, eggs and medication. Your total updates as you go.", Body: StepPlan },
+  { title: "Who is this booking for?", sub: "You'll be the main contact either way.", Body: StepWho },
+  { title: "About you", sub: "We'll use these details to send updates about your booking.", Body: StepAbout },
+  { title: "Your health details", sub: "This helps our doctors prepare for your first visit.", Body: StepHealth },
+  { title: "Your partner's details", sub: "We need both genotypes to plan embryo testing.", Body: StepPartner },
+  { title: "Where do you live?", sub: "We use this for your records and any lab visits.", Body: StepLocation },
   { title: "Confirm your email", sub: "", Body: StepVerify },
-  { title: "Pick a time", sub: "Choose when you would like to be seen.", Body: StepBook, wide: true },
-  { title: "Before you continue", sub: "Please read and tick each box.", Body: StepConsent },
-  { title: "Lab results", sub: "Share your genotype reports so a doctor can check them before anything starts.", Body: StepLabs },
-  { title: "Review and pay", sub: "", Body: StepPay },
+  { title: "Pick a time", sub: "Choose when you'd like to be seen. Our team confirms after payment.", Body: StepBook, wide: true },
+  { title: "Before you continue", sub: "Please read and agree to each point.", Body: StepConsent },
+  { title: "Lab results", sub: "Share your genotype reports so a doctor can check them first.", Body: StepLabs },
+  { title: "Review and pay", sub: "Check your details, then pay once to confirm.", Body: StepPay },
 ];
 
 const PLAN = 2;
-const ABOUT = 4;
 const PARTNER = 6;
-/** Steps that never scroll: their content is scaled down to fit the height that is free. */
-const BOOK = 9;
-const CONSENT = 10;
 const LABS = 11;
-const FIT_STEPS = [PLAN, ABOUT, PARTNER, BOOK, CONSENT, LABS];
-
 const filled = (...v: string[]) => v.every((x) => x.trim().length > 0);
 
 function canContinue(step: number, d: BookingData, proof: ReturnType<typeof useBookingStore.getState>["proof"], packageOn: boolean, emailCode: string) {
@@ -102,29 +96,9 @@ function stepForField(path: string) {
   return 9;
 }
 
-// The booking flow as a full page (/book): the title, "% completed" and step count on top with a segmented
-// progress bar, the step in the middle (the date and time step is a calendar beside the day's time slots),
-// and a bar pinned to the bottom with what you have chosen so far, Back, and Continue. Plain pixel sizes
-// like the EHR's Enroll patient form (.booking-scope).
-// Mixes two #rrggbb colours: `amount` of `a`, the rest of `b`.
-function mixHex(a: string, b: string, amount: number) {
-  // The page colour can be written as #fff, so short hex colours are widened to #ffffff first.
-  const full = (h: string) => (h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h);
-  const n = (h: string) => [1, 3, 5].map((i) => parseInt(full(h).slice(i, i + 2), 16));
-  const [pa, pb] = [n(a), n(b)];
-  return `#${pa.map((v, i) => Math.round(v * amount + pb[i] * (1 - amount)).toString(16).padStart(2, "0")).join("")}`;
-}
-
-function setThemeColorMeta(color: string) {
-  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (!meta) {
-    meta = document.createElement("meta");
-    meta.name = "theme-color";
-    document.head.appendChild(meta);
-  }
-  meta.content = color;
-}
-
+// The booking flow as a full page (/book), following the design: a floating pill header, then a card with the step count and a segmented progress bar,
+// the step, and (on desktop) Back / Continue at the bottom, with a sticky "Your booking" summary beside it. The page scrolls like any other page.
+// Below 1080px the summary moves into a bar pinned to the bottom (total, Skip, Continue) that opens up to show it; below 680px the layout is a single narrow column.
 export default function BookingFlow() {
   const router = useRouter();
   const { step, dir, data, goTo, config, configState, configIssue, proof, receipt, idem, set, setConfig, setProof, setIdem, setReceipt } = useBookingStore();
@@ -172,8 +146,11 @@ export default function BookingFlow() {
     const prices = landingPricesFrom(config);
     const p = planFromParams(Object.fromEntries(q.entries()), prices);
     if (!p) return;
-    st.setPlan({ cycles: p.cycles, egg: p.egg, med: p.med, band: p.band });
-    if (config.packageEnabled) st.set({ product: "package" });
+    st.setPricingPlan({ cycles: p.cycles, egg: p.egg, med: p.med, band: p.band });
+    if (config.packageEnabled) {
+      st.set({ product: "package" });
+      st.goTo(PLAN);
+    }
     // The plan is now in the booking, so the address goes back to plain /book.
     window.history.replaceState(null, "", window.location.pathname);
   }, [configState, config]);
@@ -182,65 +159,34 @@ export default function BookingFlow() {
     if (configState !== "loading") hideLoader();
   }, [configState, hideLoader]);
 
-  // The phone browser colours its status bar / top edge from the page's background. The page's green glow is
-  // painted on <html> (not on an inner box), and the browser is told the same top colour, so the whole screen,
-  // right up under the clock, is one piece instead of a white strip above the glow.
+  // The page behind the card is the design's grey (the dark page in the dark theme); painted on <html> too, so the area a phone browser tints at the top matches.
   useEffect(() => {
     const root = document.documentElement;
     const paint = () => {
-      const bg = getComputedStyle(root).getPropertyValue("--bg").trim() || "#ffffff";
-      const top = mixHex("#22bb9b", bg, 0.2);
-      root.style.background = `radial-gradient(120% 70% at 15% 0%, ${top}, ${bg} 65%) fixed, ${bg}`;
+      root.style.background = root.getAttribute("data-theme") === "dark" ? "var(--bg)" : "var(--band)";
       document.body.style.background = "transparent";
-      setThemeColorMeta(top);
     };
     paint();
     const mo = new MutationObserver(paint);
     mo.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    mq.addEventListener("change", paint);
     return () => {
       mo.disconnect();
-      mq.removeEventListener("change", paint);
       root.style.background = "";
       document.body.style.background = "";
-      setThemeColorMeta(getComputedStyle(root).getPropertyValue("--bg").trim() || "#ffffff");
     };
   }, []);
 
-  // Each new step starts at the top of the page.
+  // Each new step starts at the top of the page, with the summary sheet closed.
+  const [sheet, setSheet] = useState(false);
   useEffect(() => {
     window.scrollTo({ top: 0 });
-    scroller.current?.scrollTo({ top: 0 });
+    setSheet(false);
   }, [step]);
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const fitBox = useRef<HTMLDivElement>(null);
-  // A step in FIT_STEPS is scaled down (never up) until all of it fits in the free height, whatever the screen: measured after every render and when the window changes.
-  useLayoutEffect(() => {
-    const fit = () => {
-      const box = fitBox.current;
-      const sc = scroller.current;
-      if (!box || !sc) return;
-      // Scaled with a transform (works in every browser): the box is made wider by the same factor so the text wraps as it would at full size.
-      box.style.transform = "";
-      box.style.width = "";
-      box.style.transformOrigin = "top left";
-      if (!FIT_STEPS.includes(step)) return;
-      const need = box.offsetHeight;
-      const have = sc.clientHeight;
-      if (need > have && need > 0) {
-        const z = Math.max(0.5, have / need);
-        box.style.width = `${100 / z}%`;
-        box.style.transform = `scale(${z})`;
-      }
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  });
   // For someone else's booking the two steps are told apart: the first is about you (the contact), the second about the patient.
   const { prices: planPrices, cost: planCost_ } = usePlan();
+  const pricingPlan = useBookingStore((s) => s.pricingPlan);
+  const planEdit = useBookingStore((s) => s.planEdit);
   const base = STEPS[step - 1];
   const dep = data.who === "dependent";
   const cfg =
@@ -250,9 +196,11 @@ export default function BookingFlow() {
         ? { ...base, title: "The patient's details", sub: "Now tell us about the person this booking is for." }
         : step === 8
           ? { ...base, sub: `We'll send a 6-digit code to ${data.email.trim() || "your email"}.` }
-          : step === PLAN && planPrices?.hasAgeBands
-            ? { ...base, sub: `${base.sub} The package and medication are priced by the woman's age. We confirm the exact total when you save your booking, before you pay.` }
-            : base;
+          : step === PLAN && pricingPlan && !planEdit
+            ? { ...base, sub: "Here's the plan you picked. You can still change it before you pay." }
+            : step === PLAN && planPrices?.hasAgeBands
+              ? { ...base, sub: `${base.sub} The package and medication are priced by the woman's age. We confirm the exact total when you save your booking, before you pay.` }
+              : base;
   const { Body } = cfg;
   const wide = !!cfg.wide;
   const emailCode = useBookingStore((s) => s.emailCode);
@@ -506,7 +454,48 @@ export default function BookingFlow() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const pct = Math.round((shownStep / shownTotal) * 100);
+  const showPlan = data.product === "package" && !!planCost_ && !receipt;
+
+  // What has been chosen so far: the same rows in the side card and in the bottom bar's sheet.
+  const totalNgn = receipt ? receipt.pricing.amountMinor / 100 : data.product === "virtual" ? (config ? config.virtualFeeMinor / 100 : null) : showPlan ? planCost_.total : null;
+  const price = totalNgn === null ? null : ngn(totalNgn);
+  const NOT_YET = "Not chosen yet";
+  const summaryRows: [string, string][] = !data.product
+    ? []
+    : data.product === "virtual"
+      ? [
+          ["Service", "Virtual counselling"],
+          ["Session", when || NOT_YET],
+        ]
+      : [
+          ["Service", "Full treatment"],
+          ...(showPlan
+            ? ([
+                ["Cycles", `${cycleLabel(planCost_.cycles)} ${planCost_.cycles === 1 ? "cycle" : "cycles"}${planCost_.discountBps ? ` · save ${planCost_.discountBps / 100}%` : ""}`],
+                ...(planPrices?.eggs.length ? [["Eggs", planCost_.egg?.name ?? "—"]] : []),
+                ["Medication", useBookingStore.getState().plan?.med ? `Age ${planCost_.band.label}` : "Not included"],
+              ] as [string, string][])
+            : []),
+          ["Start date", when || NOT_YET],
+        ];
+  const totalNote = data.product === "package" && !receipt ? "Estimate. Charged once, at the last step." : "Charged once, at the last step.";
+  const onReview = step === TOTAL_STEPS;
+  const showBack = step > 1 && !locked;
+  const showFooter = !(onReview && receipt);
+
+  const btnBase = "inline-flex h-12 cursor-pointer items-center justify-center gap-2 rounded-full px-6 text-[15px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30 disabled:cursor-not-allowed active:scale-[0.98] motion-reduce:transition-none";
+  const primaryBtn = `${btnBase} bg-brand text-[#0a0d12] hover:bg-brand-hover disabled:bg-band disabled:text-muted disabled:active:scale-100`;
+  const ghostBtn = `${btnBase} text-ink shadow-[inset_0_0_0_1px_var(--line)] hover:bg-band disabled:opacity-40`;
+  const textBtn = `${btnBase} px-3.5 text-accent hover:bg-tint disabled:opacity-40`;
+  const spinner = busy && <span aria-hidden="true" className="size-[1.1em] animate-spin rounded-full border-2 border-current/30 border-t-current motion-reduce:animate-none" />;
+  const rowsList = (gap: string) =>
+    summaryRows.map(([k, v]) => (
+      <div key={k} className={`flex justify-between gap-3 ${gap}`}>
+        <dt className={tx.small}>{k}</dt>
+        <dd className={`${tx.label} m-0 text-right font-semibold ${v === NOT_YET ? "text-muted" : ""}`}>{v}</dd>
+      </div>
+    ));
+
   // Until the options are in, only the AwaDoc loader (in the layout) is on screen; the page then arrives with its soft fade in.
   if (configState === "loading") return null;
   if (paid)
@@ -543,19 +532,19 @@ export default function BookingFlow() {
     );
   }
   return (
-    <div className={`booking-scope flex h-dvh flex-col overflow-hidden bg-band font-sans text-ink ${leaving ? "book-leave" : "book-fade"}`}>
+    <div className={`booking-scope flex min-h-dvh flex-col bg-band font-sans text-ink in-data-[theme=dark]:bg-bg ${leaving ? "book-leave" : "book-fade"}`}>
       {/* Floating pill header: logo and "Genomics booking", Help, home and the theme switch. */}
-      <header className="shrink-0 px-6 pt-4 max-sm:px-3">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 rounded-full bg-card py-[clamp(0.375rem,0.25rem+0.4vw,0.625rem)] pr-[clamp(0.375rem,0.3rem+0.3vw,0.75rem)] pl-6 [--icon-btn:clamp(2.25rem,1.95rem+0.9vw,2.75rem)] shadow-[0_1px_2px_rgba(16,24,40,0.04)] ring-1 ring-line/60 max-sm:pl-4">
-          <Link href="/" onClick={goHome} aria-label="AwaDoc home" className="flex items-center gap-3">
-            <Logo className="h-7 w-auto max-sm:h-5" />
-            <span aria-hidden="true" className="h-5 w-px bg-line" />
-            <span className="text-fl-small font-semibold text-muted max-sm:hidden">Genomics booking</span>
+      <header className="sticky top-0 z-30 bg-band px-6 pt-4 pb-3 in-data-[theme=dark]:bg-bg max-bd:px-5 max-bk:px-3 max-bk:pt-3">
+        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-3 rounded-full border border-line/70 bg-card pr-2.5 pl-5 [--icon-btn:2.75rem]">
+          <Link href="/" onClick={goHome} aria-label="AwaDoc home" className="flex min-w-0 items-center gap-3">
+            <Logo className="h-7 w-auto max-bk:h-6" />
+            <span aria-hidden="true" className="h-5 w-px bg-line max-bk:hidden" />
+            <span className="text-[14px] font-medium text-muted max-bk:hidden">Genomics booking</span>
           </Link>
           <div className="flex items-center gap-2">
             <a
               href="mailto:help@awadoc.com"
-              className="inline-flex h-(--icon-btn) items-center rounded-full border border-line px-[clamp(0.75rem,0.6rem+0.5vw,1.25rem)] text-fl-small font-semibold text-ink no-underline transition-colors hover:border-brand hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+              className="inline-flex h-11 items-center rounded-full border border-line px-4 text-[14px] font-semibold text-ink no-underline transition-colors hover:bg-band focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30"
             >
               Help
             </a>
@@ -563,9 +552,9 @@ export default function BookingFlow() {
               href="/"
               onClick={goHome}
               aria-label="Back to the home page"
-              className="grid size-(--icon-btn) place-items-center rounded-full border border-line transition-colors hover:border-brand hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+              className="grid size-11 place-items-center rounded-full border border-line transition-colors hover:bg-band focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/30"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4.5" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-[18px]" aria-hidden="true">
                 <path d="M3 10.5 12 3l9 7.5" />
                 <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
               </svg>
@@ -575,130 +564,164 @@ export default function BookingFlow() {
         </div>
       </header>
 
-      <div className="book-rise min-h-0 flex-1 px-6 pt-4 pb-6 max-sm:px-3 max-sm:pb-3" style={{ animationDelay: "80ms" }}>
-      <div className={`mx-auto grid h-full w-full max-w-7xl ${step === TOTAL_STEPS ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_320px]"} grid-rows-[minmax(0,1fr)] gap-6 max-lg:grid-cols-1`}>
-        <section className="flex min-h-0 flex-col rounded-[20px] bg-card p-[clamp(1rem,3.2vh,2rem)] max-sm:p-5" aria-labelledby="book-title">
-          {/* Step count and the segmented bar: done segments go back when tapped. */}
-          <div className="flex shrink-0 items-baseline justify-between gap-3">
-            <p className="m-0 text-fl-kicker font-semibold tracking-[0.08em] text-accent uppercase">
-              Step {shownStep} of {shownTotal}
-            </p>
-          </div>
-          <ol className="mt-2 flex shrink-0 gap-1.5" aria-label={`Step ${shownStep} of ${shownTotal}: ${cfg.title}`}>
-            {visible.map(({ s, n }) => {
-              const state = n < step ? "done" : n === step ? "now" : "todo";
-              return (
-                <li key={s.title} className="flex-1">
+      <main className={`book-rise mx-auto grid w-full max-w-[1200px] flex-1 items-start gap-5 px-6 pt-1 pb-8 max-bd:px-5 max-bk:px-3 max-bk:pb-4 ${onReview ? "grid-cols-1" : "grid-cols-1 bd:grid-cols-[minmax(0,1fr)_320px]"}`} style={{ animationDelay: "80ms" }}>
+        <section className="flex min-w-0 flex-col rounded-3xl border border-line bg-card max-bk:rounded-[20px] bd:min-h-[calc(100dvh-128px)]" aria-labelledby="book-title">
+          {/* Step count, what comes next, and the segmented bar: done segments go back when tapped. */}
+          <div className="grid gap-3 px-8 pt-6 max-bd:px-6 max-bd:pt-5 max-bk:px-4 max-bk:pt-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                {showBack && (
                   <button
                     type="button"
-                    disabled={state !== "done" || busy || locked}
-                    onClick={() => goTo(n)}
-                    aria-label={state === "done" ? `Go back to ${s.title}` : s.title}
-                    aria-current={state === "now" ? "step" : undefined}
-                    className="block h-4 w-full cursor-pointer disabled:cursor-default"
+                    onClick={back}
+                    disabled={busy}
+                    aria-label="Back"
+                    className="grid size-9 cursor-pointer place-items-center rounded-full border border-line text-ink transition-colors hover:bg-band disabled:opacity-40 bd:hidden"
                   >
-                    <span className={`block h-1.5 w-full rounded-full ${state === "todo" ? "bg-line" : "bg-brand"}`} />
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <path d="M15 6l-6 6 6 6" />
+                    </svg>
                   </button>
-                </li>
-              );
-            })}
-          </ol>
-
-          {/* Only this middle part scrolls, and only when a step is taller than the screen; the step count and the buttons stay in view. */}
-          <div ref={scroller} className={`min-h-0 flex-1 scrollbar-none [&::-webkit-scrollbar]:hidden ${FIT_STEPS.includes(step) ? "overflow-hidden" : "overflow-y-auto"}`}>
-          <div ref={fitBox} className="-mx-1 px-1 pb-4">
-          <h1 id="book-title" className="mt-[clamp(0.75rem,3vh,2rem)] mb-0 font-heading text-[clamp(1.5rem,min(1.15rem+1.2vw,4.6vh),2.25rem)] leading-[1.1] font-semibold tracking-tight ">
-            {cfg.title}
-          </h1>
-          {/* `@container` lets fields go two-up based on the space they have, not the screen's width. */}
-          <div className="@container mt-3">
-            <div key={step} className={`book-page flex flex-col gap-2.5 ${dir === "back" ? "back" : ""}`}>
-              {cfg.sub && <p className={`m-0 max-w-[44em] leading-relaxed text-muted ${step === PLAN ? "text-[clamp(0.75rem,0.62rem+0.45vw,0.9375rem)] leading-snug" : "text-fl-lead"}`}>{cfg.sub}</p>}
-              <div className="mt-1 flex flex-col *:gap-6!">
-                {configState === "unavailable" ? (
-                  <Notice>
-                    Booking isn&apos;t available right now. Please try again later, or email help@awadoc.com.
-                    {configIssue && <span className="mt-1 block text-[12px] opacity-60">Reference: {configIssue}</span>}
-                  </Notice>
-                ) : (
-                  <Body />
                 )}
+                <p className={`m-0 ${tx.over} text-accent`}>
+                  Step {shownStep} of {shownTotal}
+                </p>
               </div>
+            </div>
+            <ol className="m-0 flex list-none gap-1 p-0" aria-label={`Step ${shownStep} of ${shownTotal}: ${cfg.title}`}>
+              {visible.map(({ s, n }) => {
+                const state = n < step ? "done" : n === step ? "now" : "todo";
+                return (
+                  <li key={s.title} className="flex-1">
+                    <button
+                      type="button"
+                      disabled={state !== "done" || busy || locked}
+                      onClick={() => goTo(n)}
+                      aria-label={state === "done" ? `Go back to ${s.title}` : s.title}
+                      aria-current={state === "now" ? "step" : undefined}
+                      className="grid h-3 w-full cursor-pointer items-center disabled:cursor-default"
+                    >
+                      <span className={`block h-1 w-full rounded-full ${state === "todo" ? "bg-line" : "bg-brand"}`} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+
+          <div className="flex flex-1 flex-col gap-6 px-8 pt-7 pb-7 max-bd:px-6 max-bd:pt-6 max-bd:pb-7 max-bk:px-4 max-bk:pt-5 max-bk:pb-6">
+            <div className="grid gap-2">
+              <h1 id="book-title" className="m-0 font-heading text-[32px] leading-[1.15] font-semibold tracking-[-0.025em] max-bk:text-[26px]">
+                {cfg.title}
+              </h1>
+              {cfg.sub && <p className="m-0 max-w-[44em] text-[15px] leading-[1.55] text-muted">{cfg.sub}</p>}
+            </div>
+            <div key={step} className={`book-page flex flex-col gap-6 ${dir === "back" ? "back" : ""}`}>
+              {configState === "unavailable" ? (
+                <Notice>
+                  Booking isn&apos;t available right now. Please try again later, or email help@awadoc.com.
+                  {configIssue && <span className="mt-1 block text-[12px] opacity-60">Reference: {configIssue}</span>}
+                </Notice>
+              ) : (
+                <Body />
+              )}
               {error && (
-                <p role="alert" className="rounded-xl border border-[#b23a3f]/40 bg-[#b23a3f]/8 px-4 py-3 text-fl-small leading-snug text-[#b23a3f]">
+                <p role="alert" className="m-0 rounded-xl border border-[#b23a3f]/40 bg-[#b23a3f]/8 px-4 py-3 text-[14px] leading-snug text-[#b23a3f]">
                   {error}
                 </p>
               )}
             </div>
           </div>
-          </div>
-          </div>
 
-          <div className={`mt-3 shrink-0 items-center justify-between gap-3 border-t border-line pt-3 max-sm:flex-col-reverse max-sm:items-stretch ${step === TOTAL_STEPS && receipt ? "hidden" : "flex"}`}>
-            {step > 1 && !locked ? (
-              <button
-                type="button"
-                onClick={back}
-                disabled={busy}
-                className="h-[clamp(2.5rem,6vh,3rem)] cursor-pointer rounded-full border border-line px-6 max-sm:w-full text-fl-lead font-semibold text-ink transition-colors hover:border-ink disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
-              >
-                Back
-              </button>
-            ) : (
-              <span className="max-sm:hidden" />
-            )}
-            <div className="flex items-center gap-5 max-sm:flex-col-reverse max-sm:items-stretch max-sm:gap-2">
-              {step === LABS && !data.report1 && !data.report2 && (
-                <button type="button" onClick={next} disabled={busy} className="h-[clamp(2.5rem,6vh,3rem)] cursor-pointer px-2 text-fl-lead font-semibold text-accent transition-colors hover:text-brand-hover disabled:opacity-40 max-sm:w-full">
-                  Skip for now
+          {/* Desktop actions. Under 1080px they live in the bar pinned to the bottom of the screen. On the last step the dark summary holds the confirm button. */}
+          {showFooter && (
+            <div className="flex items-center justify-between gap-3 border-t border-line px-8 pt-4 pb-6 max-bd:hidden">
+              {showBack ? (
+                <button type="button" onClick={back} disabled={busy} className={ghostBtn}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M15 6l-6 6 6 6" />
+                  </svg>
+                  Back
                 </button>
+              ) : (
+                <span />
               )}
-              <button
-              type="button"
-              disabled={!ok || busy || configState !== "ready"}
-              onClick={onPrimary}
-              className="flex h-[clamp(2.5rem,6vh,3rem)] cursor-pointer items-center justify-center gap-2 rounded-full bg-brand px-7 max-sm:w-full text-fl-lead font-semibold text-white transition-colors duration-200 hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted/60 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
-            >
-              {busy && <span aria-hidden="true" className="size-[1.1em] animate-spin rounded-full border-2 border-current/30 border-t-current motion-reduce:animate-none" />}
-              <span className="truncate">{label}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {step === LABS && !data.report1 && !data.report2 && (
+                  <button type="button" onClick={next} disabled={busy} className={textBtn}>
+                    Skip for now
+                  </button>
+                )}
+                {!onReview && (
+                  <button type="button" disabled={!ok || busy || configState !== "ready"} onClick={onPrimary} className={primaryBtn}>
+                    {spinner}
+                    <span>{label}</span>
+                    {!busy && (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                        <path d="M9 6l6 6-6 6" />
+                      </svg>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
-        {/* Summary aside: what you have chosen so far. The last step (review and pay) shows all of it already, so the aside is left out there. */}
-        {step !== TOTAL_STEPS && (
-        <aside aria-label="Booking summary" className="min-h-0 overflow-hidden rounded-[20px] bg-card p-6 text-[min(1rem,calc((100dvh-11rem)/27))] max-lg:hidden">
-          <p className="m-0 text-[0.75em] font-semibold tracking-[0.08em] text-muted uppercase">Your booking</p>
-          {data.product === "package" && planCost_ && !receipt ? (
-            <>
-              <dl className="mt-[1.2em] mb-0 grid gap-[1em]">
-                {[
-                  ["Service", "Full treatment package"],
-                  ["Cycles", `${planCost_.cycles}${planCost_.discountBps ? ` · save ${planCost_.discountBps / 100}%` : ""}`],
-                  ...(planPrices?.eggs.length ? [["Eggs", planCost_.egg?.name ?? "—"]] : []),
-                  ["Medication", data.product === "package" && useBookingStore.getState().plan?.med ? `Yes, age ${planCost_.band.label}` : "Not included"],
-                  ["Requested date", when || "Suggest a date"],
-                ].map(([k, v]) => (
-                  <div key={k} className="grid gap-[0.3em]">
-                    <dt className="text-[0.8em] text-muted">{k}</dt>
-                    <dd className={`m-0 text-[0.95em] font-semibold ${v === "Suggest a date" ? "text-muted" : ""}`}>{v}</dd>
+        {/* Summary beside the step (desktop only): what you have chosen so far and the total. The last step already shows all of it. */}
+        {!onReview && (
+          <aside aria-label="Booking summary" className="sticky top-28 grid gap-4 rounded-3xl border border-line bg-card p-6 max-bd:hidden">
+            <div className="flex items-center justify-between gap-2">
+              <span className={tx.over}>Your booking</span>
+              {pricingPlan && showPlan && <span className="inline-flex h-[22px] items-center rounded-full bg-tint px-2 text-[12px] font-semibold text-accent">From pricing</span>}
+            </div>
+            {summaryRows.length === 0 ? (
+              <p className={tx.small}>Choose a service to see your total here.</p>
+            ) : (
+              <>
+                <dl className="m-0 grid gap-3">{rowsList("")}</dl>
+                {price && (
+                  <div className="grid gap-1 border-t border-line pt-4">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className={tx.strong}>Total</span>
+                      <span className={`${tx.title} tabular-nums`}>{price}</span>
+                    </div>
+                    <p className={tx.small}>{totalNote}</p>
                   </div>
-                ))}
-              </dl>
-              <div className="mt-[1.4em] flex items-baseline justify-between gap-3 border-t border-line pt-[1.2em]">
-                <span className="text-[0.95em] font-semibold">Total</span>
-                <span className="font-heading text-[1.1em] font-semibold tabular-nums">{ngn(planCost_.total)}</span>
-              </div>
-              <p className="mt-[0.6em] mb-0 text-[0.8em] text-muted">Estimate. Charged once, at the last step.</p>
-            </>
-          ) : (
-            <p className="mt-[0.9em] mb-0 font-heading text-[1.1em] leading-tight font-semibold">{summary || "Nothing chosen yet"}</p>
-          )}
-        </aside>
+                )}
+              </>
+            )}
+          </aside>
         )}
-      </div>
-      </div>
+      </main>
+
+      {/* Phone and tablet: the total and the actions stay in view at the bottom; tap the total to see what is in it. */}
+      {showFooter && (
+        <div className="sticky bottom-0 z-5 border-t border-line bg-card shadow-[0_-8px_24px_rgba(0,0,0,0.06)] bd:hidden">
+          {sheet && (
+            <div className="book-fade grid gap-2.5 px-4 pt-4 pb-1">
+              <span className={tx.over}>Your booking</span>
+              {summaryRows.length === 0 ? <p className={tx.small}>Choose a service to see your total here.</p> : <dl className="m-0 grid gap-2.5">{rowsList("")}</dl>}
+              <p className={`${tx.small} border-b border-line pb-1.5`}>{totalNote}</p>
+            </div>
+          )}
+          <div className="mx-auto flex max-w-[760px] items-center gap-3 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <button type="button" onClick={() => setSheet((v) => !v)} aria-expanded={sheet} className="grid min-w-0 flex-1 cursor-pointer justify-items-start gap-0.5 text-left">
+              <span className={tx.small}>Total</span>
+              <span className={`${tx.strong} max-w-full truncate tabular-nums`}>{price ?? "Choose a service"}</span>
+            </button>
+            {step === LABS && !data.report1 && !data.report2 && (
+              <button type="button" onClick={next} disabled={busy} className={`${textBtn} px-2.5`}>
+                Skip
+              </button>
+            )}
+            <button type="button" disabled={!ok || busy || configState !== "ready"} onClick={onPrimary} className={primaryBtn}>
+              {spinner}
+              <span className="truncate">{label}</span>
+            </button>
+          </div>
+        </div>
+      )}
       {pay && <PaymentWaiting url={pay.url} opened={pay.opened} checking={checking} onCheck={() => void checkPaid()} onClose={() => setPay(null)} />}
     </div>
   );

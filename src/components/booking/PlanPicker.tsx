@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Tick } from "@/components/booking/fields";
+import { optCard, Tick, tx } from "@/components/booking/fields";
 import { landingPricesFrom } from "@/lib/imsa/landingPrices";
 import { cycleLabel, defaultPlan, planCost, type PlanChoice } from "@/lib/pricingPlan";
 import { useBookingStore } from "@/store/useBookingStore";
@@ -31,135 +31,179 @@ export function usePlan() {
   }, [config, stored]);
 }
 
-const card = (on: boolean) =>
-  `cursor-pointer rounded-[1em] border-2 text-left transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${on ? "border-brand bg-tint" : "border-line bg-card hover:border-brand/60"}`;
-
-// Every size here is in em from one font size that follows the screen's height (what is left under the page header and above the buttons), so the whole step,
-// text included, shrinks to fit without scrolling. On wide screens the eggs and the medication sit side by side to save height.
 export function StepPlan() {
   const { prices, plan, cost } = usePlan();
   const setPlan = useBookingStore((s) => s.setPlan);
-  // A plan that came from the pricing page starts as a summary with a Change button; otherwise the choices are open.
-  const [editing, setEditing] = useState(() => !useBookingStore.getState().plan);
+  const pricingPlan = useBookingStore((s) => s.pricingPlan);
+  const planEdit = useBookingStore((s) => s.planEdit);
+  const setPlanEdit = useBookingStore((s) => s.setPlanEdit);
   if (!prices || !plan || !cost) return null;
 
+  // Arriving from the pricing page: the plan shows as a summary with a Change plan button; otherwise the choices are open.
+  const locked = !!pricingPlan && !planEdit;
   const medBands = prices.bands.filter((b) => b.medicationNgn !== null);
   const medOffered = medBands.length > 0;
   const choose = (patch: Partial<PlanChoice>) => setPlan({ cycles: plan.cycles, egg: plan.egg, med: plan.med, band: plan.band, ...patch });
   const perCycleOf = (egg: string) => planCost(prices, { ...plan, egg, cycles: 1, med: false }).perCycle;
   const showCycles = prices.cycles.length > 1;
+  const changed = !!pricingPlan && (pricingPlan.cycles !== plan.cycles || pricingPlan.egg !== plan.egg || !!pricingPlan.med !== plan.med || (plan.med && pricingPlan.band !== plan.band));
 
-  const rows: [string, string][] = [
-    ["Cycles", cycleLabel(cost.cycles) + (cost.cycles === 1 ? " cycle" : " cycles") + (cost.discountBps ? ` · save ${cost.discountBps / 100}%` : "")],
-    ...(prices.eggs.length ? ([["Eggs", cost.egg?.name ?? "—"]] as [string, string][]) : []),
-    ...(medOffered ? ([["Medication", plan.med ? `Yes, age ${cost.band.label}` : "Not included"]] as [string, string][]) : []),
+  const rows: { k: string; v: string; sub: string; accent?: boolean }[] = [
+    { k: "Cycles", v: cycleLabel(cost.cycles) + (cost.cycles === 1 ? " cycle" : " cycles"), sub: cost.discountBps ? `Save ${cost.discountBps / 100}%` : "Single round", accent: !!cost.discountBps },
+    ...(prices.eggs.length ? [{ k: "Eggs", v: cost.egg?.name ?? "—", sub: `${ngn(perCycleOf(plan.egg))} per cycle` }] : []),
+    ...(medOffered ? [{ k: "Medication", v: plan.med ? "Included" : "Not included", sub: plan.med ? `Age ${cost.band.label} · ${ngn(cost.band.medicationNgn ?? 0)} per cycle` : "You can add it later" }] : []),
   ];
-  const legend = "mb-[0.5em] p-0 text-[0.95em] font-semibold";
-  const note = "m-0 text-[0.8em] text-muted";
 
   return (
-    <section aria-label="Your plan" className="grid gap-[0.9em] text-[min(1rem,calc((100dvh-21rem)/25))] max-md:text-[min(1rem,calc((100dvh-24rem)/31))]">
-      {!editing ? (
-        <div className="grid gap-[0.4em] rounded-[1em] border border-brand/30 bg-tint p-[0.9em]">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[0.95em] font-semibold text-accent">Picked on the pricing page</span>
-            <button type="button" onClick={() => setEditing(true)} className="h-[2.4em] cursor-pointer rounded-full border border-line bg-card px-[1.1em] text-[0.9em] font-semibold text-ink transition-colors hover:border-ink">
-              Change
-            </button>
+    <section aria-label="Your plan" className="grid gap-6">
+      {locked ? (
+        <>
+          <div className="flex items-center gap-2.5 rounded-xl bg-tint px-3.5 py-3 text-[13px] leading-normal text-accent">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+              <path d="M5 12.5l4.5 4.5L19 7.5" />
+            </svg>
+            <span className="flex-1">We&apos;ve brought over the plan you built on the pricing page.</span>
           </div>
-          <dl className="m-0 grid divide-y divide-brand/20 text-[0.95em]">
-            {rows.map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-3 py-[0.5em]">
-                <dt className="text-muted">{k}</dt>
-                <dd className="m-0 text-right font-semibold">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+          <div className="overflow-hidden rounded-[18px] border-[1.5px] border-brand bg-tint">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand/25 px-5 py-[18px]">
+              <span className="flex items-center gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-card text-accent">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M9 4h6v3H9zM6 6h12v15H6zM9 12h6M9 16h4" />
+                  </svg>
+                </span>
+                <span className="grid gap-0.5">
+                  <span className={tx.strong}>Full treatment package</span>
+                  <span className={tx.small}>IVF + ICSI with embryo testing at IMSA, Abuja</span>
+                </span>
+              </span>
+              <button type="button" onClick={() => setPlanEdit(true)} className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-card px-4 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-band">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />
+                </svg>
+                Change plan
+              </button>
+            </div>
+            <dl className="m-0 grid grid-cols-1 gap-x-5 gap-y-3.5 px-5 py-4 bk:grid-cols-2 bd:grid-cols-3">
+              {rows.map((r) => (
+                <div key={r.k} className="min-w-0">
+                  <dt className={tx.small}>{r.k}</dt>
+                  <dd className={`${tx.strong} m-0 mt-0.5`}>{r.v}</dd>
+                  <dd className={`${tx.small} mt-0.5 ${r.accent ? "font-semibold text-accent" : ""}`}>{r.sub}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </>
       ) : (
-        <div className="grid gap-[0.9em]">
+        <>
+          {pricingPlan && (
+            <div className="flex items-center gap-2.5 rounded-xl bg-band px-3.5 py-3 text-[13px] leading-normal text-muted">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="shrink-0">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5M12 8h.01" />
+              </svg>
+              <span className="flex-1">{changed ? "You've changed the plan from the pricing page." : "Same as your pricing plan. Change anything below."}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlan(pricingPlan);
+                  setPlanEdit(false);
+                }}
+                className="cursor-pointer text-[13px] font-semibold whitespace-nowrap text-accent underline underline-offset-[3px]"
+              >
+                Use pricing plan
+              </button>
+            </div>
+          )}
           {showCycles && (
-            <fieldset className="m-0 grid min-w-0 border-0 p-0">
-              <legend className={legend}>Number of cycles</legend>
-              <div role="radiogroup" aria-label="Number of cycles" className="grid grid-cols-3 gap-[0.6em] max-md:grid-cols-1 max-md:gap-[0.4em]">
+            <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+              <legend className={`${tx.h2} mb-2 p-0`}>Number of cycles</legend>
+              <div role="radiogroup" aria-label="Number of cycles" className="grid grid-cols-1 gap-2.5 bk:grid-cols-3">
                 {prices.cycles.map((r) => {
                   const on = plan.cycles === r.cycles;
                   return (
-                    <button key={r.cycles} type="button" role="radio" aria-checked={on} onClick={() => choose({ cycles: r.cycles })} className={`flex items-center gap-[0.7em] px-[1em] py-[0.6em] ${card(on)}`}>
+                    <button key={r.cycles} type="button" role="radio" aria-checked={on} onClick={() => choose({ cycles: r.cycles })} className={`flex items-center gap-3 px-4 py-3.5 ${optCard(on)}`}>
                       <Tick on={on} />
-                      <span className="grid gap-[0.1em]">
-                        <span className="text-[0.95em] font-semibold">{cycleLabel(r.cycles)} {r.cycles === 1 ? "cycle" : "cycles"}</span>
-                        <span className={`text-[0.8em] font-medium ${r.discountBps ? "text-accent" : "text-muted"}`}>{r.discountBps ? `Save ${r.discountBps / 100}%` : "Single round"}</span>
+                      <span className="grid gap-0.5">
+                        <span className={tx.strong}>{cycleLabel(r.cycles)} {r.cycles === 1 ? "cycle" : "cycles"}</span>
+                        <span className={`text-[13px] ${r.discountBps ? "text-accent" : "text-muted"}`}>{r.discountBps ? `Save ${r.discountBps / 100}%` : "Single round"}</span>
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <p className={`${note} mt-[0.4em]`}>A cycle is one full round of treatment: genotype test, IVF + ICSI, embryo testing and transfer.</p>
+              <p className={tx.small}>A cycle is one full round: genotype test, IVF + ICSI, embryo testing and transfer.</p>
             </fieldset>
           )}
 
-          <div className="grid items-start gap-[0.9em] md:grid-cols-2">
-            {prices.eggs.length > 0 && (
-              <fieldset className="m-0 grid min-w-0 border-0 p-0">
-                <legend className={legend}>Eggs</legend>
-                <div role="radiogroup" aria-label="Eggs" className="grid gap-[0.4em]">
-                  {prices.eggs.map((e) => {
-                    const on = plan.egg === e.id;
-                    return (
-                      <button key={e.id} type="button" role="radio" aria-checked={on} onClick={() => choose({ egg: e.id })} className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-[0.7em] px-[1em] py-[0.55em] ${card(on)}`}>
+          {prices.eggs.length > 0 && (
+            <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+              <legend className={`${tx.h2} mb-2 p-0`}>
+                Eggs <span className="text-[13px] font-normal text-muted">· price per cycle, before medication</span>
+              </legend>
+              <div role="radiogroup" aria-label="Eggs" className="grid grid-cols-1 gap-2.5 bk:grid-cols-3">
+                {prices.eggs.map((e) => {
+                  const on = plan.egg === e.id;
+                  return (
+                    <button key={e.id} type="button" role="radio" aria-checked={on} onClick={() => choose({ egg: e.id })} className={`flex items-stretch gap-3 px-4 py-3.5 ${optCard(on)}`}>
+                      <span className="mt-px self-start">
                         <Tick on={on} />
-                        <span className="text-[0.95em] font-semibold">{e.name}</span>
-                        <span className="text-[0.95em] font-semibold whitespace-nowrap tabular-nums">{ngn(perCycleOf(e.id))}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className={`${note} mt-[0.4em]`}>Prices are per cycle, before medication.</p>
-              </fieldset>
-            )}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className={tx.strong}>{e.name}</span>
+                        <span className={`${tx.strong} mt-auto pt-1.5 tabular-nums`}>{ngn(perCycleOf(e.id))}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
 
-            {medOffered && (
-              <fieldset className="m-0 grid min-w-0 border-0 p-0">
-                <legend className={legend}>Medication</legend>
-                <button type="button" role="switch" aria-checked={plan.med} onClick={() => choose({ med: !plan.med })} className={`flex items-center justify-between gap-[1em] px-[1em] py-[0.6em] ${card(plan.med)}`}>
-                  <span className="grid gap-[0.1em]">
-                    <span className="text-[0.95em] font-semibold">Add fertility medication</span>
-                    <span className="text-[0.8em] text-muted">Priced by the female partner&apos;s age, per cycle</span>
+          {medOffered && (
+            <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+              <legend className={`${tx.h2} mb-2 p-0`}>Medication</legend>
+              <div className={`grid gap-2.5 ${plan.med ? "bk:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : ""}`}>
+                <button type="button" role="switch" aria-checked={plan.med} onClick={() => choose({ med: !plan.med })} className={`flex items-center justify-between gap-3 px-4 py-3.5 ${optCard(plan.med)}`}>
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className={tx.strong}>Add fertility medication</span>
+                    <span className="text-[13px] text-muted">Priced by the female partner&apos;s age, per cycle</span>
                   </span>
-                  <span aria-hidden="true" className={`relative h-[1.75em] w-[3em] shrink-0 rounded-full transition-colors ${plan.med ? "bg-brand" : "bg-ink/15"}`}>
-                    <span className={`absolute top-[0.19em] left-[0.19em] size-[1.37em] rounded-full bg-white shadow transition-transform ${plan.med ? "translate-x-[1.25em]" : ""}`} />
+                  <span aria-hidden="true" className={`relative h-[26px] w-11 shrink-0 rounded-full transition-colors ${plan.med ? "bg-brand" : "bg-ink/20"}`}>
+                    <span className={`absolute top-[3px] left-[3px] size-5 rounded-full bg-white shadow-sm transition-transform ${plan.med ? "translate-x-[18px]" : ""}`} />
                   </span>
                 </button>
                 {plan.med && (
-                  <div role="radiogroup" aria-label="Female partner's age" className="mt-[0.5em] grid grid-cols-3 gap-[0.5em]">
+                  <div role="radiogroup" aria-label="Female partner's age" className="grid grid-cols-3 gap-2">
                     {medBands.map((b) => {
                       const on = cost.band.id === b.id;
                       return (
-                        <button key={b.id} type="button" role="radio" aria-checked={on} onClick={() => choose({ band: b.id })} className={`grid gap-[0.1em] px-[0.5em] py-[0.5em] text-center ${card(on)}`}>
-                          <span className="text-[0.9em] font-semibold">{b.label}</span>
-                          <span className="text-[0.8em] font-semibold text-accent tabular-nums">+{ngn(b.medicationNgn ?? 0)}</span>
+                        <button key={b.id} type="button" role="radio" aria-checked={on} onClick={() => choose({ band: b.id })} className={`grid content-center gap-0.5 px-3 py-2.5 ${optCard(on)}`}>
+                          <span className={tx.strong}>Age {b.label}</span>
+                          <span className="text-[13px] text-muted tabular-nums">{ngn(b.medicationNgn ?? 0)}</span>
                         </button>
                       );
                     })}
                   </div>
                 )}
-              </fieldset>
-            )}
-          </div>
-        </div>
+              </div>
+            </fieldset>
+          )}
+        </>
       )}
 
-      <div className="flex items-center justify-between gap-[1em] rounded-[1em] bg-band px-[1.2em] py-[0.8em]">
-        <span className="grid min-w-0 gap-[0.2em]">
-          <span className="text-[0.95em] font-semibold">Estimated total</span>
-          <span className="text-[0.8em] text-muted">{cost.cycles > 1 ? `${ngn(cost.perCycle)} per cycle · one payment` : "One payment"}</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-band px-5 py-[18px]">
+        <span className="grid min-w-0 gap-0.5">
+          <span className={tx.strong}>{locked ? "Your total" : "Estimated total"}</span>
+          <span className={tx.small}>{cost.cycles > 1 ? `${ngn(cost.perCycle)} per cycle · one payment` : "One payment"}</span>
         </span>
-        <span className="grid shrink-0 justify-items-end gap-[0.3em] text-right">
-          {cost.saving > 0 && <span className="rounded-full bg-[#d4f15a] px-[0.7em] py-[0.2em] text-[0.8em] font-semibold text-[#1d1d29]">You save {ngn(cost.saving)}</span>}
-          <span className="font-heading text-[1.75em] leading-none font-semibold tabular-nums">{ngn(cost.total)}</span>
+        <span className="grid shrink-0 justify-items-end gap-0.5 text-right">
+          <span className={tx.num}>{ngn(cost.total)}</span>
+          {cost.saving > 0 && <span className="text-[13px] font-semibold text-accent">You save {ngn(cost.saving)}</span>}
         </span>
       </div>
+      {locked && <p className={tx.small}>Medication is priced by the female partner&apos;s age. If her age doesn&apos;t match, we&apos;ll update the price before you pay.</p>}
     </section>
   );
 }

@@ -15,8 +15,11 @@ export async function startBooking(router: ReturnType<typeof useRouter>, plan?: 
   // A plan built on the pricing page carries over: the booking is for the treatment package, with those choices.
   if (plan) {
     const store = useBookingStore.getState();
-    store.setPlan(plan);
-    if (store.config?.packageEnabled) store.set({ product: "package" });
+    store.setPricingPlan(plan);
+    if (store.config?.packageEnabled) {
+      store.set({ product: "package" });
+      store.goTo(2); // straight to the plan, which shows what was picked on the pricing page
+    }
   }
   const wait = Math.max(0, 700 - (Date.now() - started));
   if (wait) await new Promise((r) => setTimeout(r, wait));
